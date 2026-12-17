@@ -1,0 +1,43 @@
+{
+  "name": "nanovec-pack",
+  "version": "0.1.0",
+  "description": "Deterministic context pack CLI and agent plugin for NanoVec Pack mode \u2014 extract exact line ranges, enforce token budgets and secret checks, and verify edits locally with zero dependencies.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nanovec/nanovec-pack.git"
+  },
+  "homepage": "https://nanovec.dev",
+  "bugs": {
+    "url": "https://github.com/nanovec/nanovec-pack/issues"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "nanovec-pack": "./bin/pack.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "plugin/",
+    "plan.schema.json",
+    "PACK_TEMPLATE.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "nanovec",
+    "context-pack",
+    "ai-coding",
+    "antigravity",
+    "claude-code",
+    "cursor",
+    "token-saving",
+    "cli"
+  ]
+}

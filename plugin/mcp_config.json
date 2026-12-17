@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "nanovec": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "nanovec-mcp@0.9.23",
+        "--root",
+        "."
+      ]
+    }
+  }
+}

@@ -1,0 +1,1196 @@
+import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+export const EXIT_CODES = Object.freeze({
+  OK: 0,
+  USAGE_ERROR: 2,
+  PLAN_VALIDATION_ERROR: 3,
+  SECURITY_ERROR: 4,
+  BUDGET_EXCEEDED: 5,
+  VERIFY_OUTSIDE_ALLOWED: 6,
+});
+
+export class PackError extends Error {
+  constructor(code, exitCode, message) {
+    super(message);
+    this.name = "PackError";
+    this.code = code;
+    this.exitCode = exitCode;
+  }
+}
+
+export class UsageError extends PackError {
+  constructor(message) {
+    super("usage_error", EXIT_CODES.USAGE_ERROR, message);
+    this.name = "UsageError";
+  }
+}
+
+export class PlanValidationError extends PackError {
+  constructor(message) {
+    super("plan_validation_error", EXIT_CODES.PLAN_VALIDATION_ERROR, message);
+    this.name = "PlanValidationError";
+  }
+}
+
+export class SecurityError extends PackError {
+  constructor(message) {
+    super("security_error", EXIT_CODES.SECURITY_ERROR, message);
+    this.name = "SecurityError";
+  }
+}
+
+export class BudgetExceededError extends PackError {
+  constructor(message) {
+    super("budget_exceeded", EXIT_CODES.BUDGET_EXCEEDED, message);
+    this.name = "BudgetExceededError";
+  }
+}
+
+const EXECUTOR_INSTRUCTION =
+  "このPACKだけ読んで編集すること。リポジトリ探索禁止。編集は許可ファイル内のみ。情報が足りなければ推測せず `NEED_CONTEXT: <シンボル名> / <理由>` と1行だけ返して止まること。受け入れ条件を満たせない場合は `BLOCKED: <理由>` と返すこと。";
+
+const PLAN_ALLOWED_KEYS = new Set([
+  "task_id",
+  "goal",
+  "routing",
+  "routing_reason",
+  "targets",
+  "allowed_edit_files",
+  "forbidden",
+  "acceptance",
+  "tests",
+  "budget_tokens",
+  "risk",
+  "unknowns",
+]);
+
+const TARGET_ALLOWED_KEYS = new Set(["symbol", "file", "lines", "role", "reason"]);
+
+const VALID_ROLES = new Set(["edit", "read", "test"]);
+const VALID_RISKS = new Set(["low", "medium", "high"]);
+const VALID_ROUTINGS = new Set(["pack", "direct"]);
+
+const ROLE_PRIORITY = Object.freeze({
+  edit: 3,
+  test: 2,
+  read: 1,
+});
+
+const ROLE_DISPLAY_ORDER = ["edit", "read", "test"];
+const ROLE_LABELS = Object.freeze({
+  edit: "編集対象 (edit)",
+  read: "参照対象 (read)",
+  test: "テスト対象 (test)",
+});
+
+const TASK_ID_RE = /^[A-Za-z0-9_-]+$/;
+const LINES_RE = /^(\d+)-(\d+)$/;
+
+const MAX_EXPANSIONS = 2;
+
+const SECRET_EXTENSIONS = new Set([
+  ".pem",
+  ".key",
+  ".p12",
+  ".pfx",
+  ".jks",
+  ".keystore",
+  ".ppk",
+  ".kdbx",
+]);
+
+const SECRET_EXACT_BASENAMES = new Set([
+  ".env",
+  ".npmrc",
+  ".pypirc",
+  ".netrc",
+  ".htpasswd",
+  ".pgpass",
+  ".dockercfg",
+  ".git-credentials",
+]);
+
+const SECRET_SSH_KEY_RE = /^id_(rsa|dsa|ecdsa|ed25519)(\..+)?$/i;
+const SECRET_DIR_SEGMENTS = new Set([".ssh", ".aws", ".gnupg"]);
+const SECRET_CREDENTIAL_FILE_RE =
+  /^(credentials|secrets?|service[-_]?account[^/]*)\.(json|ya?ml|toml|ini|conf|txt)$/i;
+
+const SECRET_CONTENT_RULES = [
+  {
+    name: "private_key_block",
+    regex: /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----/,
+  },
+  {
+    name: "aws_access_key",
+    regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
+  },
+  {
+    name: "github_token",
+    regex: /\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/,
+  },
+  {
+    name: "slack_token",
+    regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+  },
+  {
+    name: "api_key_prefix",
+    regex: /\b(?:sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35}|(?:sk|rk)_live_[0-9A-Za-z]{20,})\b/,
+  },
+  {
+    name: "bearer_jwt",
+    regex: /\bBearer\s+[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+  },
+  {
+    name: "secret_assignment",
+    regex:
+      /\b[A-Za-z0-9_]*(?:SECRET|API_?KEY|ACCESS_?TOKEN|AUTH_?TOKEN|PRIVATE_?KEY|CLIENT_?SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*\b\s*[:=]\s*["'`](?=[A-Za-z0-9_+/-]*[A-Za-z])(?=[A-Za-z0-9_+/-]*\d)[A-Za-z0-9_+/-]{20,}["'`]/i,
+  },
+];
+
+const EXT_TO_LANG = Object.freeze({
+  ".mjs": "js",
+  ".cjs": "js",
+  ".js": "js",
+  ".jsx": "jsx",
+  ".ts": "ts",
+  ".tsx": "tsx",
+  ".rs": "rust",
+  ".py": "python",
+  ".go": "go",
+  ".json": "json",
+  ".md": "markdown",
+  ".sh": "bash",
+  ".bash": "bash",
+  ".yml": "yaml",
+  ".yaml": "yaml",
+  ".toml": "toml",
+  ".sql": "sql",
+  ".html": "html",
+  ".css": "css",
+  ".c": "c",
+  ".h": "c",
+  ".cpp": "cpp",
+  ".java": "java",
+});
+
+export function estimateTokens(text) {
+  return Math.ceil(text.length / 4);
+}
+
+export function sha256(text) {
+  return crypto.createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+export function validateTaskId(taskId) {
+  if (typeof taskId !== "string" || !TASK_ID_RE.test(taskId)) {
+    throw new PlanValidationError(
+      "task_id must be a non-empty string containing only letters, digits, hyphens, and underscores."
+    );
+  }
+  return taskId;
+}
+
+export function parseLineRange(linesStr, contextLabel = "lines") {
+  if (typeof linesStr !== "string") {
+    throw new PlanValidationError(`${contextLabel} must be a string in "start-end" format.`);
+  }
+  const match = LINES_RE.exec(linesStr.trim());
+  if (!match) {
+    throw new PlanValidationError(
+      `${contextLabel} must match "start-end" format (e.g. "10-25"), got "${linesStr}".`
+    );
+  }
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || start > end) {
+    throw new PlanValidationError(
+      `${contextLabel} must be 1-based with start <= end, got "${linesStr}".`
+    );
+  }
+  return { start, end, lines: `${start}-${end}` };
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function assertNonEmptyStringArray(arr, fieldName, minItems = 0) {
+  if (!Array.isArray(arr)) {
+    throw new PlanValidationError(`${fieldName} must be an array of strings.`);
+  }
+  if (arr.length < minItems) {
+    throw new PlanValidationError(`${fieldName} must contain at least ${minItems} item(s).`);
+  }
+  for (let i = 0; i < arr.length; i += 1) {
+    if (typeof arr[i] !== "string" || arr[i].trim().length === 0) {
+      throw new PlanValidationError(`${fieldName}[${i}] must be a non-empty string.`);
+    }
+  }
+}
+
+function assertStringArray(arr, fieldName) {
+  if (!Array.isArray(arr)) {
+    throw new PlanValidationError(`${fieldName} must be an array of strings.`);
+  }
+  for (let i = 0; i < arr.length; i += 1) {
+    if (typeof arr[i] !== "string") {
+      throw new PlanValidationError(`${fieldName}[${i}] must be a string.`);
+    }
+  }
+}
+
+export function validatePlan(rawPlan) {
+  if (!isPlainObject(rawPlan)) {
+    throw new PlanValidationError("plan.json must contain a JSON object.");
+  }
+
+  for (const key of Object.keys(rawPlan)) {
+    if (!PLAN_ALLOWED_KEYS.has(key)) {
+      throw new PlanValidationError(`Unknown field in plan.json: "${key}".`);
+    }
+  }
+
+  const taskId = validateTaskId(rawPlan.task_id);
+
+  if (typeof rawPlan.goal !== "string" || rawPlan.goal.trim().length === 0) {
+    throw new PlanValidationError("goal must be a non-empty string.");
+  }
+
+  if (typeof rawPlan.routing !== "string" || !VALID_ROUTINGS.has(rawPlan.routing)) {
+    throw new PlanValidationError('routing must be either "pack" or "direct".');
+  }
+  if (rawPlan.routing === "direct") {
+    throw new PlanValidationError(
+      'routing is "direct"; PACK generation is skipped because this task is not scoped for Pack mode.'
+    );
+  }
+
+  if (rawPlan.routing_reason !== undefined && typeof rawPlan.routing_reason !== "string") {
+    throw new PlanValidationError("routing_reason must be a string.");
+  }
+
+  if (!Array.isArray(rawPlan.targets) || rawPlan.targets.length < 1) {
+    throw new PlanValidationError("targets must be a non-empty array.");
+  }
+
+  const normalizedTargets = rawPlan.targets.map((target, index) => {
+    if (!isPlainObject(target)) {
+      throw new PlanValidationError(`targets[${index}] must be an object.`);
+    }
+    for (const key of Object.keys(target)) {
+      if (!TARGET_ALLOWED_KEYS.has(key)) {
+        throw new PlanValidationError(`Unknown field in targets[${index}]: "${key}".`);
+      }
+    }
+    if (typeof target.symbol !== "string" || target.symbol.trim().length === 0) {
+      throw new PlanValidationError(`targets[${index}].symbol must be a non-empty string.`);
+    }
+    if (typeof target.file !== "string" || target.file.trim().length === 0) {
+      throw new PlanValidationError(`targets[${index}].file must be a non-empty string.`);
+    }
+    if (typeof target.role !== "string" || !VALID_ROLES.has(target.role)) {
+      throw new PlanValidationError(`targets[${index}].role must be one of edit, read, test.`);
+    }
+    if (target.reason !== undefined && typeof target.reason !== "string") {
+      throw new PlanValidationError(`targets[${index}].reason must be a string.`);
+    }
+    const range = parseLineRange(target.lines, `targets[${index}].lines`);
+    return {
+      symbol: target.symbol.trim(),
+      file: target.file,
+      lines: range.lines,
+      start: range.start,
+      end: range.end,
+      role: target.role,
+      reason: target.reason ? target.reason.trim() : "",
+    };
+  });
+
+  assertNonEmptyStringArray(rawPlan.allowed_edit_files, "allowed_edit_files", 1);
+  assertNonEmptyStringArray(rawPlan.acceptance, "acceptance", 1);
+
+  if (rawPlan.tests === undefined) {
+    throw new PlanValidationError("tests is required and must be an array of strings.");
+  }
+  assertStringArray(rawPlan.tests, "tests");
+
+  if (rawPlan.forbidden !== undefined) {
+    assertStringArray(rawPlan.forbidden, "forbidden");
+  }
+  if (rawPlan.unknowns !== undefined) {
+    assertStringArray(rawPlan.unknowns, "unknowns");
+  }
+
+  if (
+    typeof rawPlan.budget_tokens !== "number" ||
+    !Number.isInteger(rawPlan.budget_tokens) ||
+    rawPlan.budget_tokens < 1000
+  ) {
+    throw new PlanValidationError("budget_tokens must be an integer >= 1000.");
+  }
+
+  if (typeof rawPlan.risk !== "string" || !VALID_RISKS.has(rawPlan.risk)) {
+    throw new PlanValidationError("risk must be one of low, medium, high.");
+  }
+
+  return {
+    task_id: taskId,
+    goal: rawPlan.goal.trim(),
+    routing: rawPlan.routing,
+    routing_reason: rawPlan.routing_reason ?? "",
+    targets: normalizedTargets,
+    allowed_edit_files: rawPlan.allowed_edit_files,
+    forbidden: rawPlan.forbidden ?? [],
+    acceptance: rawPlan.acceptance,
+    tests: rawPlan.tests,
+    budget_tokens: rawPlan.budget_tokens,
+    risk: rawPlan.risk,
+    unknowns: rawPlan.unknowns ?? [],
+  };
+}
+
+function isInsideRoot(realRoot, candidatePath) {
+  const rel = path.relative(realRoot, candidatePath);
+  if (rel === "") return true;
+  return !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+export function normalizeAndValidateRelPath(rawPath, realRoot, { mustExist = false } = {}) {
+  if (typeof rawPath !== "string" || rawPath.trim().length === 0) {
+    throw new SecurityError("Path must be a non-empty relative path.");
+  }
+  if (rawPath.includes("\0")) {
+    throw new SecurityError("Path contains NUL byte.");
+  }
+
+  const trimmed = rawPath.trim();
+
+  // Reject Windows drive letters (C:\..., C:/..., C:foo), UNC paths (\\server\share), and POSIX absolute paths.
+  if (/^[A-Za-z]:/.test(trimmed) || trimmed.startsWith("\\\\") || trimmed.startsWith("//")) {
+    throw new SecurityError(`Absolute or drive-qualified path is forbidden: "${rawPath}".`);
+  }
+  if (trimmed.startsWith("/") || trimmed.startsWith("\\") || path.isAbsolute(trimmed)) {
+    throw new SecurityError(`Absolute path is forbidden: "${rawPath}".`);
+  }
+
+  const slashNormalized = trimmed.replace(/\\/g, "/");
+  const rawSegments = slashNormalized.split("/");
+  for (const seg of rawSegments) {
+    if (seg === "..") {
+      throw new SecurityError(`Path traversal ("..") is forbidden: "${rawPath}".`);
+    }
+  }
+
+  const normalizedPosix = path.posix.normalize(slashNormalized).replace(/^\.\//, "");
+  if (
+    !normalizedPosix ||
+    normalizedPosix === "." ||
+    normalizedPosix === ".." ||
+    normalizedPosix.startsWith("../") ||
+    normalizedPosix.startsWith("/")
+  ) {
+    throw new SecurityError(`Invalid relative path: "${rawPath}".`);
+  }
+
+  const absCandidate = path.resolve(realRoot, normalizedPosix);
+  if (!isInsideRoot(realRoot, absCandidate) || absCandidate === realRoot) {
+    throw new SecurityError(`Path escapes workspace root: "${rawPath}".`);
+  }
+
+  // Verify symlink traversal for existing path or nearest existing ancestor.
+  let probe = absCandidate;
+  let existsAtCandidate = false;
+  try {
+    fs.lstatSync(absCandidate);
+    existsAtCandidate = true;
+  } catch {
+    existsAtCandidate = false;
+  }
+
+  if (existsAtCandidate) {
+    let realTarget;
+    try {
+      realTarget = fs.realpathSync(absCandidate);
+    } catch {
+      throw new SecurityError(`Broken or inaccessible symlink rejected: "${normalizedPosix}".`);
+    }
+    if (!isInsideRoot(realRoot, realTarget) || realTarget === realRoot) {
+      throw new SecurityError(`Symlink escapes workspace root: "${normalizedPosix}".`);
+    }
+    if (mustExist) {
+      const stat = fs.statSync(realTarget);
+      if (!stat.isFile()) {
+        throw new PlanValidationError(`Target path is not a regular file: "${normalizedPosix}".`);
+      }
+    }
+    return { relPath: normalizedPosix, absPath: realTarget };
+  }
+
+  // Walk up to verify no existing ancestor symlink escapes root.
+  while (probe && probe !== realRoot) {
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
+    if (fs.existsSync(probe)) {
+      const realParent = fs.realpathSync(probe);
+      if (!isInsideRoot(realRoot, realParent)) {
+        throw new SecurityError(`Ancestor symlink escapes workspace root: "${normalizedPosix}".`);
+      }
+      break;
+    }
+  }
+
+  if (mustExist) {
+    throw new PlanValidationError(`Target file not found: "${normalizedPosix}".`);
+  }
+
+  return { relPath: normalizedPosix, absPath: absCandidate };
+}
+
+export function assertNotSecretFile(normalizedRelPath) {
+  const segments = normalizedRelPath.split("/");
+  const baseName = segments[segments.length - 1];
+  const lowerBase = baseName.toLowerCase();
+
+  for (const seg of segments.slice(0, -1)) {
+    if (SECRET_DIR_SEGMENTS.has(seg.toLowerCase())) {
+      throw new SecurityError(`Secret directory is forbidden: "${normalizedRelPath}".`);
+    }
+  }
+
+  if (
+    SECRET_EXACT_BASENAMES.has(lowerBase) ||
+    lowerBase.startsWith(".env.") ||
+    SECRET_SSH_KEY_RE.test(baseName) ||
+    SECRET_CREDENTIAL_FILE_RE.test(baseName)
+  ) {
+    throw new SecurityError(`Secret or credential file is forbidden: "${normalizedRelPath}".`);
+  }
+
+  const ext = path.posix.extname(lowerBase);
+  if (SECRET_EXTENSIONS.has(ext)) {
+    throw new SecurityError(`Key or certificate file is forbidden: "${normalizedRelPath}".`);
+  }
+}
+
+export function assertNoSecretContent(extractedLines, startLine, normalizedRelPath) {
+  for (let i = 0; i < extractedLines.length; i += 1) {
+    const line = extractedLines[i];
+    for (const rule of SECRET_CONTENT_RULES) {
+      if (rule.regex.test(line)) {
+        throw new SecurityError(
+          `Secret-like content detected in "${normalizedRelPath}" at line ${startLine + i} (rule: ${rule.name}). Value omitted.`
+        );
+      }
+    }
+  }
+}
+
+function splitFileLines(content) {
+  if (content.length === 0) return [];
+  const normalized = content.replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  if (normalized.endsWith("\n")) {
+    lines.pop();
+  }
+  return lines;
+}
+
+function computeFence(snippet) {
+  const matches = snippet.match(/`+/g);
+  if (!matches) return "```";
+  let maxTicks = 2;
+  for (const m of matches) {
+    if (m.length > maxTicks) maxTicks = m.length;
+  }
+  return "`".repeat(maxTicks + 1);
+}
+
+function languageForFile(relPath) {
+  const ext = path.posix.extname(relPath).toLowerCase();
+  return EXT_TO_LANG[ext] || "text";
+}
+
+function mergeTargets(targets) {
+  const indexed = targets.map((t, idx) => ({ ...t, planIndex: idx }));
+  const byFile = new Map();
+  for (const t of indexed) {
+    if (!byFile.has(t.file)) byFile.set(t.file, []);
+    byFile.get(t.file).push(t);
+  }
+
+  const merged = [];
+  for (const [file, items] of byFile.entries()) {
+    items.sort((a, b) => a.start - b.start || a.end - b.end || a.planIndex - b.planIndex);
+
+    let current = null;
+    for (const item of items) {
+      if (!current) {
+        current = {
+          file,
+          start: item.start,
+          end: item.end,
+          role: item.role,
+          symbols: [item.symbol],
+          reasons: item.reason ? [item.reason] : [],
+          firstPlanIndex: item.planIndex,
+          lastPlanIndex: item.planIndex,
+        };
+        continue;
+      }
+
+      if (item.start <= current.end + 1) {
+        current.end = Math.max(current.end, item.end);
+        if (ROLE_PRIORITY[item.role] > ROLE_PRIORITY[current.role]) {
+          current.role = item.role;
+        }
+        if (!current.symbols.includes(item.symbol)) {
+          current.symbols.push(item.symbol);
+        }
+        if (item.reason && !current.reasons.includes(item.reason)) {
+          current.reasons.push(item.reason);
+        }
+        current.firstPlanIndex = Math.min(current.firstPlanIndex, item.planIndex);
+        current.lastPlanIndex = Math.max(current.lastPlanIndex, item.planIndex);
+      } else {
+        merged.push(current);
+        current = {
+          file,
+          start: item.start,
+          end: item.end,
+          role: item.role,
+          symbols: [item.symbol],
+          reasons: item.reason ? [item.reason] : [],
+          firstPlanIndex: item.planIndex,
+          lastPlanIndex: item.planIndex,
+        };
+      }
+    }
+    if (current) merged.push(current);
+  }
+
+  merged.sort(
+    (a, b) =>
+      a.firstPlanIndex - b.firstPlanIndex ||
+      a.file.localeCompare(b.file) ||
+      a.start - b.start
+  );
+
+  return merged;
+}
+
+function getGitInfo(rootDir) {
+  try {
+    const head = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: rootDir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const status = execFileSync("git", ["status", "--porcelain"], {
+      cwd: rootDir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const dirtyLines = status
+      .split(/\r?\n/)
+      .filter((line) => line.length > 0)
+      .filter((line) => {
+        const filePart = line.slice(3).trim();
+        return !(filePart === ".nanovec" || filePart.startsWith(".nanovec/"));
+      });
+    return {
+      git_head: head || null,
+      git_dirty: dirtyLines.length > 0,
+    };
+  } catch {
+    return {
+      git_head: null,
+      git_dirty: false,
+    };
+  }
+}
+
+function renderPackMarkdown({
+  plan,
+  packVersion,
+  generatedAt,
+  gitInfo,
+  estimatedTokens,
+  expansions,
+  activeBlocks,
+  omitted,
+}) {
+  const lines = [];
+  lines.push(`# PACK: ${plan.task_id}`);
+  lines.push("");
+  lines.push(`> ${EXECUTOR_INSTRUCTION}`);
+  lines.push("");
+
+  // 2. マニフェスト
+  lines.push("## マニフェスト");
+  lines.push("");
+  lines.push(`- task_id: ${plan.task_id}`);
+  lines.push(`- PACK版: v${packVersion}`);
+  lines.push(`- 生成日時: ${generatedAt}`);
+  lines.push(`- Git HEAD: ${gitInfo.git_head ?? "null"}`);
+  lines.push(`- 作業ツリー汚れ: ${gitInfo.git_dirty ? "あり" : "なし"}`);
+  lines.push(`- 概算トークン数: ${estimatedTokens} / ${plan.budget_tokens}`);
+  lines.push("- 拡張記録:");
+  lines.push("  - v1: 初版");
+  for (const exp of expansions) {
+    lines.push(
+      `  - v${exp.pack_version}: ${exp.symbol}（${exp.file}:${exp.lines}）を追加 — ${exp.reason}`
+    );
+  }
+  lines.push("");
+
+  // 3. 目的と受け入れ条件
+  lines.push("## 目的");
+  lines.push("");
+  lines.push(plan.goal);
+  lines.push("");
+  lines.push("## 受け入れ条件");
+  lines.push("");
+  for (const item of plan.acceptance) {
+    lines.push(`- ${item}`);
+  }
+  lines.push("");
+
+  // 4. 編集許可ファイルと禁止範囲
+  lines.push("## 編集許可ファイル");
+  lines.push("");
+  for (const f of plan.allowed_edit_files) {
+    lines.push(`- ${f}`);
+  }
+  lines.push("");
+  lines.push("## 禁止範囲");
+  lines.push("");
+  for (const item of plan.forbidden) {
+    lines.push(`- ${item}`);
+  }
+  lines.push("- 許可ファイル以外の編集");
+  lines.push("- PACKに無いコードの推測による変更");
+  lines.push("");
+
+  // 5. 対象コード (edit -> read -> test)
+  lines.push("## 対象コード");
+  lines.push("");
+  for (const role of ROLE_DISPLAY_ORDER) {
+    const roleBlocks = activeBlocks.filter((b) => b.role === role);
+    if (roleBlocks.length === 0) continue;
+    lines.push(`### ${ROLE_LABELS[role]}`);
+    lines.push("");
+    for (const block of roleBlocks) {
+      const symbolList = block.symbols.join(", ");
+      lines.push(`#### ${symbolList}（${block.file}:${block.start}-${block.end}）`);
+      if (block.reasons.length > 0) {
+        lines.push(`理由: ${block.reasons.join(" / ")}`);
+      }
+      lines.push("");
+      const fence = computeFence(block.snippet);
+      const lang = languageForFile(block.file);
+      lines.push(`${fence}${lang}`);
+      lines.push(block.snippet);
+      lines.push(fence);
+      lines.push("");
+    }
+  }
+
+  // 6. 省略した対象（ある場合のみ）
+  if (omitted.length > 0) {
+    lines.push("## 省略した対象");
+    lines.push("");
+    for (const item of omitted) {
+      const symbolList = item.symbols.join(", ");
+      const reasonSuffix = item.reason ? ` / ${item.reason}` : "";
+      lines.push(
+        `- ${symbolList}（${item.file}:${item.lines}）: 予算超過のため省略${reasonSuffix}`
+      );
+    }
+    lines.push("");
+  }
+
+  // 7. 実行すべきテスト
+  lines.push("## 実行すべきテスト");
+  lines.push("");
+  if (plan.tests.length === 0) {
+    lines.push("- （なし）");
+  } else {
+    for (const t of plan.tests) {
+      lines.push(`- \`${t}\``);
+    }
+  }
+  lines.push("");
+
+  return lines.join("\n");
+}
+
+function renderWithExactTokenCount(renderArgs) {
+  let est = 0;
+  let md = "";
+  for (let i = 0; i < 4; i += 1) {
+    md = renderPackMarkdown({ ...renderArgs, estimatedTokens: est });
+    const nextEst = estimateTokens(md);
+    if (nextEst === est) break;
+    est = nextEst;
+  }
+  return { md, estimatedTokens: est };
+}
+
+function atomicWriteFile(filePath, content) {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpName = `.${path.basename(filePath)}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
+  const tmpPath = path.join(dir, tmpName);
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
+}
+
+function buildPackArtifacts({
+  plan,
+  rawPlanText,
+  rootDir,
+  packVersion,
+  expansions,
+  allowDropRead,
+  generatedAt = new Date().toISOString(),
+}) {
+  let realRoot;
+  try {
+    realRoot = fs.realpathSync(rootDir);
+  } catch {
+    throw new UsageError(`Workspace root directory does not exist: "${rootDir}".`);
+  }
+
+  // Validate and normalize allowed_edit_files
+  const normalizedAllowed = [];
+  for (const rawAllowed of plan.allowed_edit_files) {
+    const { relPath } = normalizeAndValidateRelPath(rawAllowed, realRoot, { mustExist: false });
+    assertNotSecretFile(relPath);
+    if (!normalizedAllowed.includes(relPath)) {
+      normalizedAllowed.push(relPath);
+    }
+  }
+
+  // Validate, normalize, and load target files
+  const fileCache = new Map();
+  const normalizedTargets = [];
+
+  for (let i = 0; i < plan.targets.length; i += 1) {
+    const t = plan.targets[i];
+    const { relPath, absPath } = normalizeAndValidateRelPath(t.file, realRoot, { mustExist: true });
+    assertNotSecretFile(relPath);
+
+    let fileData = fileCache.get(relPath);
+    if (!fileData) {
+      const content = fs.readFileSync(absPath, "utf8");
+      const lines = splitFileLines(content);
+      fileData = {
+        relPath,
+        absPath,
+        content,
+        lines,
+        sha256: sha256(content),
+      };
+      fileCache.set(relPath, fileData);
+    }
+
+    if (t.end > fileData.lines.length) {
+      throw new PlanValidationError(
+        `Line range ${t.start}-${t.end} exceeds file length (${fileData.lines.length} lines) for "${relPath}".`
+      );
+    }
+
+    const slice = fileData.lines.slice(t.start - 1, t.end);
+    assertNoSecretContent(slice, t.start, relPath);
+
+    normalizedTargets.push({
+      ...t,
+      file: relPath,
+    });
+  }
+
+  const normalizedPlan = {
+    ...plan,
+    targets: normalizedTargets,
+    allowed_edit_files: normalizedAllowed,
+  };
+
+  // Merge overlapping/adjacent ranges per file
+  const mergedBlocks = mergeTargets(normalizedTargets).map((block) => {
+    const fileData = fileCache.get(block.file);
+    const slice = fileData.lines.slice(block.start - 1, block.end);
+    assertNoSecretContent(slice, block.start, block.file);
+    const snippet = slice.join("\n");
+    return {
+      ...block,
+      lines: `${block.start}-${block.end}`,
+      snippet,
+      snippetSha256: sha256(snippet),
+    };
+  });
+
+  const gitInfo = getGitInfo(realRoot);
+
+  // Budget enforcement
+  const activeBlocks = [...mergedBlocks];
+  const omitted = [];
+
+  let rendered = renderWithExactTokenCount({
+    plan: normalizedPlan,
+    packVersion,
+    generatedAt,
+    gitInfo,
+    expansions,
+    activeBlocks,
+    omitted,
+  });
+
+  while (rendered.estimatedTokens > normalizedPlan.budget_tokens) {
+    if (!allowDropRead) {
+      throw new BudgetExceededError(
+        `Estimated tokens (${rendered.estimatedTokens}) exceed budget_tokens (${normalizedPlan.budget_tokens}).`
+      );
+    }
+
+    // Find the last read block by lastPlanIndex (drop from the back of the plan)
+    let dropIdx = -1;
+    let maxPlanIndex = -1;
+    for (let i = 0; i < activeBlocks.length; i += 1) {
+      if (activeBlocks[i].role === "read" && activeBlocks[i].lastPlanIndex > maxPlanIndex) {
+        maxPlanIndex = activeBlocks[i].lastPlanIndex;
+        dropIdx = i;
+      }
+    }
+
+    if (dropIdx === -1) {
+      throw new BudgetExceededError(
+        `Estimated tokens (${rendered.estimatedTokens}) exceed budget_tokens (${normalizedPlan.budget_tokens}) even after omitting all read targets.`
+      );
+    }
+
+    const [dropped] = activeBlocks.splice(dropIdx, 1);
+    omitted.push({
+      symbols: dropped.symbols,
+      file: dropped.file,
+      lines: dropped.lines,
+      role: dropped.role,
+      reason: dropped.reasons.join(" / "),
+    });
+
+    rendered = renderWithExactTokenCount({
+      plan: normalizedPlan,
+      packVersion,
+      generatedAt,
+      gitInfo,
+      expansions,
+      activeBlocks,
+      omitted,
+    });
+  }
+
+  // Build manifest.files from activeBlocks
+  const filesMap = new Map();
+  for (const block of activeBlocks) {
+    if (!filesMap.has(block.file)) {
+      const fileData = fileCache.get(block.file);
+      filesMap.set(block.file, {
+        file: block.file,
+        sha256: fileData.sha256,
+        ranges: [],
+      });
+    }
+    filesMap.get(block.file).ranges.push({
+      lines: block.lines,
+      start: block.start,
+      end: block.end,
+      role: block.role,
+      symbols: block.symbols,
+      sha256: block.snippetSha256,
+    });
+  }
+
+  const filesSummary = Array.from(filesMap.values()).sort((a, b) => a.file.localeCompare(b.file));
+  for (const entry of filesSummary) {
+    entry.ranges.sort((a, b) => a.start - b.start || a.end - b.end);
+  }
+
+  const packRelDir = path.posix.join(".nanovec", "packs", normalizedPlan.task_id);
+  const packAbsDir = path.join(realRoot, ".nanovec", "packs", normalizedPlan.task_id);
+  const packPath = path.posix.join(packRelDir, "PACK.md");
+  const manifestPath = path.posix.join(packRelDir, "manifest.json");
+
+  const manifest = {
+    task_id: normalizedPlan.task_id,
+    pack_version: packVersion,
+    generated_at: generatedAt,
+    git_head: gitInfo.git_head,
+    git_dirty: gitInfo.git_dirty,
+    estimated_tokens: rendered.estimatedTokens,
+    budget_tokens: normalizedPlan.budget_tokens,
+    files: filesSummary,
+    expansions,
+    omitted,
+    plan: normalizedPlan,
+  };
+
+  atomicWriteFile(path.join(packAbsDir, "PACK.md"), rendered.md);
+  atomicWriteFile(path.join(packAbsDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  if (rawPlanText !== undefined) {
+    atomicWriteFile(path.join(packAbsDir, "plan.json"), rawPlanText);
+  }
+
+  return {
+    ok: true,
+    task_id: normalizedPlan.task_id,
+    pack_path: packPath,
+    manifest_path: manifestPath,
+    pack_version: packVersion,
+    estimated_tokens: rendered.estimatedTokens,
+    omitted,
+  };
+}
+
+export function runPack({ planPath, rootDir = process.cwd(), generatedAt } = {}) {
+  if (!planPath || typeof planPath !== "string") {
+    throw new UsageError("pack requires <plan.json> path.");
+  }
+
+  let rawPlanText;
+  try {
+    rawPlanText = fs.readFileSync(path.resolve(planPath), "utf8");
+  } catch (err) {
+    throw new PlanValidationError(`Could not read plan file "${planPath}": ${err.message}`);
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(rawPlanText);
+  } catch (err) {
+    throw new PlanValidationError(`Invalid JSON in plan file "${planPath}": ${err.message}`);
+  }
+
+  const plan = validatePlan(parsed);
+
+  return buildPackArtifacts({
+    plan,
+    rawPlanText,
+    rootDir,
+    packVersion: 1,
+    expansions: [],
+    allowDropRead: true,
+    generatedAt,
+  });
+}
+
+export function runPackExpand({
+  taskId,
+  symbol,
+  file,
+  lines,
+  reason,
+  role = "read",
+  rootDir = process.cwd(),
+  generatedAt,
+} = {}) {
+  const validTaskId = validateTaskId(taskId);
+
+  if (typeof symbol !== "string" || symbol.trim().length === 0) {
+    throw new UsageError("pack-expand requires --symbol <name>.");
+  }
+  if (typeof file !== "string" || file.trim().length === 0) {
+    throw new UsageError("pack-expand requires --file <path>.");
+  }
+  if (typeof lines !== "string" || lines.trim().length === 0) {
+    throw new UsageError("pack-expand requires --lines <start>-<end>.");
+  }
+  if (typeof reason !== "string" || reason.trim().length === 0) {
+    throw new UsageError('pack-expand requires --reason "<reason>".');
+  }
+  if (!VALID_ROLES.has(role)) {
+    throw new PlanValidationError(`Invalid role "${role}"; must be one of edit, read, test.`);
+  }
+
+  const range = parseLineRange(lines, "--lines");
+
+  let realRoot;
+  try {
+    realRoot = fs.realpathSync(rootDir);
+  } catch {
+    throw new UsageError(`Workspace root directory does not exist: "${rootDir}".`);
+  }
+
+  const manifestAbsPath = path.join(realRoot, ".nanovec", "packs", validTaskId, "manifest.json");
+  if (!fs.existsSync(manifestAbsPath)) {
+    throw new PlanValidationError(
+      `Existing pack manifest not found for task "${validTaskId}". Run "pack" first.`
+    );
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestAbsPath, "utf8"));
+  } catch (err) {
+    throw new PlanValidationError(`Failed to read manifest.json: ${err.message}`);
+  }
+
+  const existingExpansions = Array.isArray(manifest.expansions) ? manifest.expansions : [];
+  if (existingExpansions.length >= MAX_EXPANSIONS) {
+    throw new PlanValidationError(
+      `Expansion limit (${MAX_EXPANSIONS}) reached for task "${validTaskId}". Further expansion is rejected.`
+    );
+  }
+
+  if (!manifest.plan || !isPlainObject(manifest.plan)) {
+    throw new PlanValidationError("manifest.json is missing plan data needed for expansion.");
+  }
+
+  const { relPath } = normalizeAndValidateRelPath(file, realRoot, { mustExist: true });
+  assertNotSecretFile(relPath);
+
+  const existingTargets = Array.isArray(manifest.plan.targets) ? manifest.plan.targets : [];
+  const trimmedSymbol = symbol.trim();
+  const trimmedReason = reason.trim();
+
+  // Duplicate check against existing targets in the pack
+  for (const existing of existingTargets) {
+    if (existing.file !== relPath) continue;
+    if (existing.symbol === trimmedSymbol) {
+      throw new PlanValidationError(
+        `Duplicate target: symbol "${trimmedSymbol}" in "${relPath}" is already included.`
+      );
+    }
+    if (range.start >= existing.start && range.end <= existing.end) {
+      throw new PlanValidationError(
+        `Duplicate target: range ${range.lines} in "${relPath}" is already covered by ${existing.start}-${existing.end}.`
+      );
+    }
+  }
+
+  const nextVersion = (Number.isInteger(manifest.pack_version) ? manifest.pack_version : 1) + 1;
+  const now = generatedAt || new Date().toISOString();
+
+  const newTarget = {
+    symbol: trimmedSymbol,
+    file: relPath,
+    lines: range.lines,
+    start: range.start,
+    end: range.end,
+    role,
+    reason: trimmedReason,
+  };
+
+  const updatedPlan = {
+    ...manifest.plan,
+    targets: [...existingTargets, newTarget],
+  };
+
+  const updatedExpansions = [
+    ...existingExpansions,
+    {
+      pack_version: nextVersion,
+      symbol: trimmedSymbol,
+      file: relPath,
+      lines: range.lines,
+      role,
+      reason: trimmedReason,
+      added_at: now,
+    },
+  ];
+
+  return buildPackArtifacts({
+    plan: updatedPlan,
+    rootDir: realRoot,
+    packVersion: nextVersion,
+    expansions: updatedExpansions,
+    allowDropRead: false,
+    generatedAt: now,
+  });
+}
+
+export function runPackVerify({ taskId, rootDir = process.cwd() } = {}) {
+  const validTaskId = validateTaskId(taskId);
+
+  let realRoot;
+  try {
+    realRoot = fs.realpathSync(rootDir);
+  } catch {
+    throw new UsageError(`Workspace root directory does not exist: "${rootDir}".`);
+  }
+
+  const manifestAbsPath = path.join(realRoot, ".nanovec", "packs", validTaskId, "manifest.json");
+  if (!fs.existsSync(manifestAbsPath)) {
+    throw new PlanValidationError(
+      `Existing pack manifest not found for task "${validTaskId}". Run "pack" first.`
+    );
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestAbsPath, "utf8"));
+  } catch (err) {
+    throw new PlanValidationError(`Failed to read manifest.json: ${err.message}`);
+  }
+
+  const allowedList = manifest?.plan?.allowed_edit_files;
+  if (!Array.isArray(allowedList)) {
+    throw new PlanValidationError("manifest.json is missing plan.allowed_edit_files.");
+  }
+
+  const allowedSet = new Set(
+    allowedList.map((p) => normalizeAndValidateRelPath(p, realRoot, { mustExist: false }).relPath)
+  );
+
+  let diffOutput;
+  let untrackedOutput;
+  try {
+    diffOutput = execFileSync("git", ["-c", "core.quotepath=false", "diff", "--name-only", "HEAD"], {
+      cwd: realRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    untrackedOutput = execFileSync(
+      "git",
+      ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"],
+      {
+        cwd: realRoot,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+  } catch (err) {
+    throw new PlanValidationError(
+      `Failed to inspect git status in "${rootDir}". Ensure it is a git repository with at least one commit.`
+    );
+  }
+
+  const changedSet = new Set();
+  for (const raw of `${diffOutput}\n${untrackedOutput}`.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const posixPath = trimmed.replace(/\\/g, "/");
+    if (posixPath === ".nanovec" || posixPath.startsWith(".nanovec/")) continue;
+    changedSet.add(posixPath);
+  }
+
+  const changed = Array.from(changedSet).sort();
+  const outside = changed.filter((f) => !allowedSet.has(f));
+
+  return {
+    ok: outside.length === 0,
+    changed,
+    outside,
+  };
+}

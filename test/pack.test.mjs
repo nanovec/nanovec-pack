@@ -1,0 +1,647 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT = path.resolve(__dirname, "..");
+const BIN_PATH = path.join(PROJECT_ROOT, "bin", "pack.mjs");
+const FIXTURE_DIR = path.join(PROJECT_ROOT, "fixture");
+
+function runCli(args, cwd = PROJECT_ROOT) {
+  return spawnSync(process.execPath, [BIN_PATH, ...args], {
+    cwd,
+    encoding: "utf8",
+  });
+}
+
+function makeTempDir(prefix = "code-pack-test-") {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function writeFile(root, relPath, content) {
+  const abs = path.join(root, relPath);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content, "utf8");
+  return abs;
+}
+
+function initGitRepo(dir) {
+  execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "test@example.invalid"], {
+    cwd: dir,
+    stdio: "ignore",
+  });
+  execFileSync("git", ["config", "user.name", "Test User"], {
+    cwd: dir,
+    stdio: "ignore",
+  });
+  execFileSync("git", ["add", "."], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["commit", "-m", "init"], { cwd: dir, stdio: "ignore" });
+}
+
+function createSyntheticRepo() {
+  const dir = makeTempDir();
+  const sampleLines = [
+    "export function alpha(x) {",
+    "  return x + 1;",
+    "}",
+    "",
+    "export function beta(x, y) {",
+    "  const sum = x + y;",
+    "  return sum * 2;",
+    "}",
+    "",
+    "export function gamma(v) {",
+    "  return `value: ${v}`;",
+    "}",
+    "",
+    "export function delta() {",
+    "  return '```nested fence```';",
+    "}",
+    "",
+  ];
+  writeFile(dir, "src/math.mjs", sampleLines.join("\n"));
+  writeFile(
+    dir,
+    "src/extra.mjs",
+    Array.from({ length: 20 }, (_, i) => `export const item_${i + 1} = ${i + 1};`).join("\n") + "\n"
+  );
+  writeFile(
+    dir,
+    "test/math.test.mjs",
+    [
+      'import assert from "node:assert/strict";',
+      'import test from "node:test";',
+      'import { beta } from "../src/math.mjs";',
+      "",
+      'test("beta doubles sum", () => {',
+      "  assert.equal(beta(2, 3), 10);",
+      "});",
+      "",
+    ].join("\n")
+  );
+  return dir;
+}
+
+function basePlan(overrides = {}) {
+  return {
+    task_id: "task-basic-01",
+    goal: "beta の計算ロジックを更新する",
+    routing: "pack",
+    routing_reason: "局所編集のため",
+    targets: [
+      {
+        symbol: "beta",
+        file: "src/math.mjs",
+        lines: "5-8",
+        role: "edit",
+        reason: "編集対象本体",
+      },
+      {
+        symbol: "gamma",
+        file: "src/math.mjs",
+        lines: "10-12",
+        role: "read",
+        reason: "出力形式の確認",
+      },
+      {
+        symbol: "beta doubles sum",
+        file: "test/math.test.mjs",
+        lines: "5-7",
+        role: "test",
+        reason: "既存テスト確認",
+      },
+    ],
+    allowed_edit_files: ["src/math.mjs"],
+    forbidden: ["alpha の挙動変更"],
+    acceptance: ["beta のテストが通る"],
+    tests: ["node --test"],
+    budget_tokens: 4000,
+    risk: "low",
+    unknowns: [],
+    ...overrides,
+  };
+}
+
+test("1. 正常系: plan.json から PACK.md と manifest.json を生成し実ファイルと完全一致する", () => {
+  const dir = createSyntheticRepo();
+  try {
+    initGitRepo(dir);
+    const planPath = writeFile(dir, "plan.json", JSON.stringify(basePlan(), null, 2));
+    const res = runCli(["pack", planPath, "--root", dir]);
+
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stderr, "");
+    const out = JSON.parse(res.stdout);
+    assert.equal(out.ok, true);
+    assert.equal(out.task_id, "task-basic-01");
+    assert.equal(out.pack_path, ".nanovec/packs/task-basic-01/PACK.md");
+    assert.equal(out.manifest_path, ".nanovec/packs/task-basic-01/manifest.json");
+    assert.equal(out.pack_version, 1);
+    assert.equal(typeof out.estimated_tokens, "number");
+    assert.deepEqual(out.omitted, []);
+
+    const packMd = fs.readFileSync(path.join(dir, out.pack_path), "utf8");
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, out.manifest_path), "utf8"));
+    const copiedPlan = fs.readFileSync(
+      path.join(dir, ".nanovec/packs/task-basic-01/plan.json"),
+      "utf8"
+    );
+
+    assert.ok(copiedPlan.includes('"task_id": "task-basic-01"'));
+    assert.ok(packMd.includes("このPACKだけ読んで編集すること。リポジトリ探索禁止。"));
+    assert.ok(
+      packMd.includes(
+        [
+          "export function beta(x, y) {",
+          "  const sum = x + y;",
+          "  return sum * 2;",
+          "}",
+        ].join("\n")
+      )
+    );
+    assert.equal(manifest.task_id, "task-basic-01");
+    assert.equal(manifest.pack_version, 1);
+    assert.equal(manifest.estimated_tokens, Math.ceil(packMd.length / 4));
+    assert.equal(out.estimated_tokens, manifest.estimated_tokens);
+    assert.equal(typeof manifest.git_head, "string");
+    assert.equal(manifest.git_head.length, 40);
+    assert.equal(manifest.files.length, 2);
+    assert.equal(manifest.files[0].ranges[0].sha256.length, 64);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("1b. 正常系: fixture/plan.json を使って隔離コピー上で生成できる", () => {
+  const dir = makeTempDir("code-pack-fixture-");
+  try {
+    fs.cpSync(FIXTURE_DIR, dir, { recursive: true });
+    const res = runCli(["pack", path.join(dir, "plan.json"), "--root", dir]);
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout);
+    assert.equal(out.ok, true);
+    assert.equal(out.task_id, "fixture-clamp");
+    const packMd = fs.readFileSync(path.join(dir, out.pack_path), "utf8");
+    assert.ok(packMd.includes("export function clamp(value, min, max) {"));
+    assert.ok(packMd.includes("export function formatTotal(value) {"));
+    assert.ok(packMd.includes('test("clamp keeps values inside the range", () => {'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("2. 範囲統合: 重なる・隣接する範囲が統合され、役割優先順位 (edit > test > read) が効く", () => {
+  const dir = createSyntheticRepo();
+  try {
+    const plan = basePlan({
+      task_id: "task-merge-02",
+      targets: [
+        { symbol: "alpha", file: "src/math.mjs", lines: "1-4", role: "read", reason: "先頭確認" },
+        { symbol: "beta", file: "src/math.mjs", lines: "5-8", role: "edit", reason: "本体編集" },
+        { symbol: "beta_tail", file: "src/math.mjs", lines: "7-12", role: "test", reason: "重なり確認" },
+      ],
+    });
+    const planPath = writeFile(dir, "plan.json", JSON.stringify(plan, null, 2));
+    const res = runCli(["pack", planPath, "--root", dir]);
+    assert.equal(res.status, 0, res.stderr);
+
+    const out = JSON.parse(res.stdout);
+    const packMd = fs.readFileSync(path.join(dir, out.pack_path), "utf8");
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, out.manifest_path), "utf8"));
+
+    assert.equal(manifest.files.length, 1);
+    assert.equal(manifest.files[0].ranges.length, 1);
+    assert.equal(manifest.files[0].ranges[0].lines, "1-12");
+    assert.equal(manifest.files[0].ranges[0].role, "edit");
+    assert.deepEqual(manifest.files[0].ranges[0].symbols, ["alpha", "beta", "beta_tail"]);
+    assert.ok(packMd.includes("#### alpha, beta, beta_tail（src/math.mjs:1-12）"));
+    assert.ok(packMd.includes("### 編集対象 (edit)"));
+    assert.ok(!packMd.includes("### 参照対象 (read)"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("2b. バッククォートを含むコードでもコードフェンスが壊れない", () => {
+  const dir = createSyntheticRepo();
+  try {
+    const plan = basePlan({
+      task_id: "task-fence",
+      targets: [
+        { symbol: "delta", file: "src/math.mjs", lines: "14-16", role: "edit", reason: "フェンス確認" },
+      ],
+    });
+    const planPath = writeFile(dir, "plan.json", JSON.stringify(plan, null, 2));
+    const res = runCli(["pack", planPath, "--root", dir]);
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout);
+    const packMd = fs.readFileSync(path.join(dir, out.pack_path), "utf8");
+    assert.ok(packMd.includes("````js\nexport function delta() {"));
+    assert.ok(packMd.includes("return '```nested fence```';"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("3. パス脱出拒否: ../ や絶対パス、Windowsドライブ指定、ルート外シンボリックリンクが拒否される", () => {
+  const dir = createSyntheticRepo();
+  const outsideDir = makeTempDir("code-pack-outside-");
+  try {
+    const outsideFile = writeFile(outsideDir, "outside.txt", "line1\nline2\n");
+    let linkCase = { label: "symlink", file: "src/escape-link.mjs" };
+    try {
+      fs.symlinkSync(outsideFile, path.join(dir, "src", "escape-link.mjs"));
+    } catch (err) {
+      if (process.platform === "win32" && err && err.code === "EPERM") {
+        fs.symlinkSync(outsideDir, path.join(dir, "src", "escape-dir"), "junction");
+        linkCase = { label: "junction", file: "src/escape-dir/outside.txt" };
+      } else {
+        throw err;
+      }
+    }
+
+    const cases = [
+      { label: "dotdot", file: "../outside.txt" },
+      { label: "posix_abs", file: "/etc/passwd" },
+      { label: "win_drive", file: "C:\\Windows\\System32\\drivers\\etc\\hosts" },
+      linkCase,
+    ];
+
+    for (const c of cases) {
+      const plan = basePlan({
+        task_id: `task-sec-${c.label}`,
+        targets: [
+          { symbol: "bad", file: c.file, lines: "1-1", role: "read", reason: "test" },
+        ],
+      });
+      const planPath = writeFile(dir, `plan-${c.label}.json`, JSON.stringify(plan));
+      const res = runCli(["pack", planPath, "--root", dir]);
+      assert.equal(res.status, 4, `${c.label}: expected exit 4, got ${res.status} (${res.stderr})`);
+      const err = JSON.parse(res.stderr);
+      assert.equal(err.ok, false);
+      assert.equal(err.error, "security_error");
+      assert.equal(
+        fs.existsSync(path.join(dir, ".nanovec", "packs", `task-sec-${c.label}`)),
+        false
+      );
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test("4. 秘密ファイル拒否および秘密らしき本文の拒否（エラー文に値を含めない）", () => {
+  const dir = createSyntheticRepo();
+  try {
+    const dummyVal = "NOT_A_REAL_ENV_VAL_9876543210";
+    writeFile(dir, ".env", `APP_TOKEN=${dummyVal}\n`);
+
+    const envPlan = basePlan({
+      task_id: "task-secret-env",
+      targets: [{ symbol: "env", file: ".env", lines: "1-1", role: "read", reason: "確認" }],
+    });
+    const envPlanPath = writeFile(dir, "plan-env.json", JSON.stringify(envPlan));
+    const envRes = runCli(["pack", envPlanPath, "--root", dir]);
+    assert.equal(envRes.status, 4);
+    const envErr = JSON.parse(envRes.stderr);
+    assert.equal(envErr.ok, false);
+    assert.equal(envErr.error, "security_error");
+    assert.equal(envRes.stderr.includes(dummyVal), false);
+
+    // Also test secret-like assignment in a regular source file
+    const dummySecretLiteral = "UNIT_TEST_FAKE_VAL_1234567890ABCD";
+    writeFile(dir, "src/leak.mjs", `export const API_KEY = "${dummySecretLiteral}";\n`);
+    const leakPlan = basePlan({
+      task_id: "task-secret-content",
+      targets: [
+        { symbol: "API_KEY", file: "src/leak.mjs", lines: "1-1", role: "read", reason: "確認" },
+      ],
+    });
+    const leakPlanPath = writeFile(dir, "plan-leak.json", JSON.stringify(leakPlan));
+    const leakRes = runCli(["pack", leakPlanPath, "--root", dir]);
+    assert.equal(leakRes.status, 4);
+    const leakErr = JSON.parse(leakRes.stderr);
+    assert.equal(leakErr.ok, false);
+    assert.equal(leakErr.error, "security_error");
+    assert.equal(leakRes.stderr.includes(dummySecretLiteral), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("5. 予算: read対象が後ろから落ちて省略が明示され、editだけでも収まらない場合は終了コード5", () => {
+  const dir = createSyntheticRepo();
+  try {
+    const bigReadA = Array.from({ length: 60 }, (_, i) => `export const readA_${i} = "${"a".repeat(35)}";`).join("\n") + "\n";
+    const bigReadB = Array.from({ length: 60 }, (_, i) => `export const readB_${i} = "${"b".repeat(35)}";`).join("\n") + "\n";
+    writeFile(dir, "src/readA.mjs", bigReadA);
+    writeFile(dir, "src/readB.mjs", bigReadB);
+
+    const dropPlan = basePlan({
+      task_id: "task-budget-drop",
+      budget_tokens: 1400,
+      targets: [
+        { symbol: "beta", file: "src/math.mjs", lines: "5-8", role: "edit", reason: "編集対象" },
+        { symbol: "readA", file: "src/readA.mjs", lines: "1-60", role: "read", reason: "先頭参照" },
+        { symbol: "readB", file: "src/readB.mjs", lines: "1-60", role: "read", reason: "末尾参照" },
+      ],
+    });
+    const dropPlanPath = writeFile(dir, "plan-drop.json", JSON.stringify(dropPlan));
+    const dropRes = runCli(["pack", dropPlanPath, "--root", dir]);
+    assert.equal(dropRes.status, 0, dropRes.stderr);
+    const dropOut = JSON.parse(dropRes.stdout);
+    assert.equal(dropOut.ok, true);
+    assert.ok(dropOut.estimated_tokens <= 1400);
+    assert.equal(dropOut.omitted.length, 1);
+    assert.deepEqual(dropOut.omitted[0].symbols, ["readB"]);
+
+    const packMd = fs.readFileSync(path.join(dir, dropOut.pack_path), "utf8");
+    assert.ok(packMd.includes("## 省略した対象"));
+    assert.ok(packMd.includes("readB（src/readB.mjs:1-60）"));
+    assert.ok(packMd.includes("#### readA（src/readA.mjs:1-60）"));
+
+    // Edit target alone exceeds budget -> exit 5, no files written
+    const hugeEdit = Array.from({ length: 120 }, (_, i) => `export const edit_${i} = "${"e".repeat(40)}";`).join("\n") + "\n";
+    writeFile(dir, "src/huge.mjs", hugeEdit);
+    const overPlan = basePlan({
+      task_id: "task-budget-over",
+      budget_tokens: 1000,
+      allowed_edit_files: ["src/huge.mjs"],
+      targets: [
+        { symbol: "huge", file: "src/huge.mjs", lines: "1-120", role: "edit", reason: "巨大編集" },
+      ],
+    });
+    const overPlanPath = writeFile(dir, "plan-over.json", JSON.stringify(overPlan));
+    const overRes = runCli(["pack", overPlanPath, "--root", dir]);
+    assert.equal(overRes.status, 5);
+    const overErr = JSON.parse(overRes.stderr);
+    assert.equal(overErr.ok, false);
+    assert.equal(overErr.error, "budget_exceeded");
+    assert.equal(fs.existsSync(path.join(dir, ".nanovec/packs/task-budget-over")), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('6. routing: "direct" はPACKを生成せず計画検証エラー (終了コード3) で止まる', () => {
+  const dir = createSyntheticRepo();
+  try {
+    const plan = basePlan({ task_id: "task-direct", routing: "direct" });
+    const planPath = writeFile(dir, "plan-direct.json", JSON.stringify(plan));
+    const res = runCli(["pack", planPath, "--root", dir]);
+    assert.equal(res.status, 3);
+    const err = JSON.parse(res.stderr);
+    assert.equal(err.ok, false);
+    assert.equal(err.error, "plan_validation_error");
+    assert.equal(fs.existsSync(path.join(dir, ".nanovec/packs/task-direct")), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("7. 行範囲の異常（開始>終了、行数超過、形式不正）および未知フィールドが検証エラー (終了コード3) になる", () => {
+  const dir = createSyntheticRepo();
+  try {
+    const badPlans = [
+      {
+        name: "start_gt_end",
+        plan: basePlan({
+          targets: [{ symbol: "beta", file: "src/math.mjs", lines: "9-5", role: "edit" }],
+        }),
+      },
+      {
+        name: "exceeds_eof",
+        plan: basePlan({
+          targets: [{ symbol: "beta", file: "src/math.mjs", lines: "1-999", role: "edit" }],
+        }),
+      },
+      {
+        name: "bad_format",
+        plan: basePlan({
+          targets: [{ symbol: "beta", file: "src/math.mjs", lines: "abc", role: "edit" }],
+        }),
+      },
+      {
+        name: "unknown_field",
+        plan: { ...basePlan(), unexpected_key: 123 },
+      },
+      {
+        name: "bad_task_id",
+        plan: basePlan({ task_id: "bad/id" }),
+      },
+    ];
+
+    for (const tc of badPlans) {
+      const planPath = writeFile(dir, `plan-${tc.name}.json`, JSON.stringify(tc.plan));
+      const res = runCli(["pack", planPath, "--root", dir]);
+      assert.equal(res.status, 3, `${tc.name}: expected exit 3, got ${res.status} (${res.stderr})`);
+      const err = JSON.parse(res.stderr);
+      assert.equal(err.ok, false);
+      assert.equal(err.error, "plan_validation_error");
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("8. pack-expand: 1回目・2回目は版が上がり記録が残る。3回目と重複追加は拒否される", () => {
+  const dir = createSyntheticRepo();
+  try {
+    const planPath = writeFile(dir, "plan.json", JSON.stringify(basePlan({ task_id: "task-exp" })));
+    const initRes = runCli(["pack", planPath, "--root", dir]);
+    assert.equal(initRes.status, 0, initRes.stderr);
+
+    // 1st expansion -> v2
+    const exp1 = runCli([
+      "pack-expand",
+      "task-exp",
+      "--symbol",
+      "item_1",
+      "--file",
+      "src/extra.mjs",
+      "--lines",
+      "1-5",
+      "--reason",
+      "定数定義を確認するため",
+      "--root",
+      dir,
+    ]);
+    assert.equal(exp1.status, 0, exp1.stderr);
+    const out1 = JSON.parse(exp1.stdout);
+    assert.equal(out1.ok, true);
+    assert.equal(out1.pack_version, 2);
+
+    // Duplicate addition -> rejected (exit 3)
+    const dup = runCli([
+      "pack-expand",
+      "task-exp",
+      "--symbol",
+      "item_1",
+      "--file",
+      "src/extra.mjs",
+      "--lines",
+      "1-5",
+      "--reason",
+      "重複確認",
+      "--root",
+      dir,
+    ]);
+    assert.equal(dup.status, 3);
+    assert.equal(JSON.parse(dup.stderr).error, "plan_validation_error");
+
+    // 2nd expansion -> v3
+    const exp2 = runCli([
+      "pack-expand",
+      "task-exp",
+      "--symbol",
+      "item_10",
+      "--file",
+      "src/extra.mjs",
+      "--lines",
+      "10-15",
+      "--reason",
+      "追加定数の確認",
+      "--root",
+      dir,
+    ]);
+    assert.equal(exp2.status, 0, exp2.stderr);
+    const out2 = JSON.parse(exp2.stdout);
+    assert.equal(out2.pack_version, 3);
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, out2.manifest_path), "utf8"));
+    assert.equal(manifest.expansions.length, 2);
+    assert.equal(manifest.expansions[0].symbol, "item_1");
+    assert.equal(manifest.expansions[1].symbol, "item_10");
+
+    // 3rd expansion -> rejected (exit 3)
+    const exp3 = runCli([
+      "pack-expand",
+      "task-exp",
+      "--symbol",
+      "item_20",
+      "--file",
+      "src/extra.mjs",
+      "--lines",
+      "16-20",
+      "--reason",
+      "3回目の拡張",
+      "--root",
+      dir,
+    ]);
+    assert.equal(exp3.status, 3);
+    assert.equal(JSON.parse(exp3.stderr).error, "plan_validation_error");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("9. pack-verify: 許可内のみは ok:true、許可外変更は ok:false (終了コード6)、.nanovec/ は無視", () => {
+  const dir = createSyntheticRepo();
+  try {
+    initGitRepo(dir);
+    const planPath = writeFile(
+      dir,
+      ".nanovec/tmp-plan.json",
+      JSON.stringify(basePlan({ task_id: "task-verify" }))
+    );
+    const packRes = runCli(["pack", planPath, "--root", dir]);
+    assert.equal(packRes.status, 0, packRes.stderr);
+
+    // Edit allowed file + add file inside .nanovec/
+    fs.appendFileSync(path.join(dir, "src/math.mjs"), "// allowed edit\n", "utf8");
+    writeFile(dir, ".nanovec/scratch.txt", "ignored\n");
+
+    const okRes = runCli(["pack-verify", "task-verify", "--root", dir]);
+    assert.equal(okRes.status, 0, okRes.stderr);
+    const okOut = JSON.parse(okRes.stdout);
+    assert.equal(okOut.ok, true);
+    assert.deepEqual(okOut.changed, ["src/math.mjs"]);
+    assert.deepEqual(okOut.outside, []);
+
+    // Add an untracked file outside allowed_edit_files
+    writeFile(dir, "src/unapproved.mjs", "export const x = 1;\n");
+    const badRes = runCli(["pack-verify", "task-verify", "--root", dir]);
+    assert.equal(badRes.status, 6);
+    const badOut = JSON.parse(badRes.stdout);
+    assert.equal(badOut.ok, false);
+    assert.deepEqual(badOut.changed, ["src/math.mjs", "src/unapproved.mjs"]);
+    assert.deepEqual(badOut.outside, ["src/unapproved.mjs"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("10. 決定的生成: 同じ入力で2回生成し、生成日時を除いて PACK.md が完全一致する", () => {
+  const dir = createSyntheticRepo();
+  try {
+    initGitRepo(dir);
+    const planPath = writeFile(dir, "plan.json", JSON.stringify(basePlan({ task_id: "task-det" })));
+
+    const res1 = runCli(["pack", planPath, "--root", dir]);
+    assert.equal(res1.status, 0, res1.stderr);
+    const md1 = fs.readFileSync(path.join(dir, ".nanovec/packs/task-det/PACK.md"), "utf8");
+
+    const res2 = runCli(["pack", planPath, "--root", dir]);
+    assert.equal(res2.status, 0, res2.stderr);
+    const md2 = fs.readFileSync(path.join(dir, ".nanovec/packs/task-det/PACK.md"), "utf8");
+
+    const stripTimestamp = (md) => md.replace(/^- 生成日時: .+$/m, "- 生成日時: <TIMESTAMP>");
+    assert.equal(stripTimestamp(md1), stripTimestamp(md2));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("8b. pack-expand: 予算超過になる場合は終了コード5で拒否し既存PACKを壊さない", () => {
+  const dir = createSyntheticRepo();
+  try {
+    const hugeExtra =
+      Array.from({ length: 120 }, (_, i) => `export const extra_${i} = "${"x".repeat(40)}";`).join(
+        "\n"
+      ) + "\n";
+    writeFile(dir, "src/huge_extra.mjs", hugeExtra);
+
+    const planPath = writeFile(
+      dir,
+      "plan.json",
+      JSON.stringify(basePlan({ task_id: "task-exp-budget", budget_tokens: 1200 }))
+    );
+    const initRes = runCli(["pack", planPath, "--root", dir]);
+    assert.equal(initRes.status, 0, initRes.stderr);
+    const beforeManifest = fs.readFileSync(
+      path.join(dir, ".nanovec/packs/task-exp-budget/manifest.json"),
+      "utf8"
+    );
+
+    const expRes = runCli([
+      "pack-expand",
+      "task-exp-budget",
+      "--symbol",
+      "huge_extra",
+      "--file",
+      "src/huge_extra.mjs",
+      "--lines",
+      "1-120",
+      "--reason",
+      "予算超過テスト",
+      "--root",
+      dir,
+    ]);
+    assert.equal(expRes.status, 5);
+    assert.equal(JSON.parse(expRes.stderr).error, "budget_exceeded");
+
+    const afterManifest = fs.readFileSync(
+      path.join(dir, ".nanovec/packs/task-exp-budget/manifest.json"),
+      "utf8"
+    );
+    assert.equal(afterManifest, beforeManifest);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

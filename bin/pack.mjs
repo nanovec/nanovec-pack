@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+import {
+  EXIT_CODES,
+  PackError,
+  UsageError,
+  runPack,
+  runPackExpand,
+  runPackVerify,
+} from "../src/pack.mjs";
+
+function parseArgs(argv) {
+  const positionals = [];
+  const options = {};
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token.startsWith("--")) {
+      const key = token.slice(2);
+      if (!key) {
+        throw new UsageError(`Invalid option "${token}".`);
+      }
+      if (i + 1 >= argv.length) {
+        throw new UsageError(`Option "--${key}" requires a value.`);
+      }
+      options[key] = argv[i + 1];
+      i += 1;
+    } else {
+      positionals.push(token);
+    }
+  }
+
+  return { positionals, options };
+}
+
+function assertAllowedOptions(options, allowedKeys, commandName) {
+  for (const key of Object.keys(options)) {
+    if (!allowedKeys.has(key)) {
+      throw new UsageError(`Unknown option "--${key}" for "${commandName}".`);
+    }
+  }
+}
+
+function main(argv) {
+  if (argv.length === 0) {
+    throw new UsageError(
+      "Subcommand required: pack <plan.json> | pack-expand <task_id> ... | pack-verify <task_id>"
+    );
+  }
+
+  const [subcommand, ...rest] = argv;
+  const { positionals, options } = parseArgs(rest);
+
+  if (subcommand === "pack") {
+    assertAllowedOptions(options, new Set(["root"]), "pack");
+    if (positionals.length !== 1) {
+      throw new UsageError("Usage: pack <plan.json> [--root <dir>]");
+    }
+    const result = runPack({
+      planPath: positionals[0],
+      rootDir: options.root ?? process.cwd(),
+    });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return EXIT_CODES.OK;
+  }
+
+  if (subcommand === "pack-expand") {
+    assertAllowedOptions(
+      options,
+      new Set(["symbol", "file", "lines", "reason", "role", "root"]),
+      "pack-expand"
+    );
+    if (positionals.length !== 1) {
+      throw new UsageError(
+        'Usage: pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>" [--root <dir>]'
+      );
+    }
+    const result = runPackExpand({
+      taskId: positionals[0],
+      symbol: options.symbol,
+      file: options.file,
+      lines: options.lines,
+      reason: options.reason,
+      role: options.role ?? "read",
+      rootDir: options.root ?? process.cwd(),
+    });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return EXIT_CODES.OK;
+  }
+
+  if (subcommand === "pack-verify") {
+    assertAllowedOptions(options, new Set(["root"]), "pack-verify");
+    if (positionals.length !== 1) {
+      throw new UsageError("Usage: pack-verify <task_id> [--root <dir>]");
+    }
+    const result = runPackVerify({
+      taskId: positionals[0],
+      rootDir: options.root ?? process.cwd(),
+    });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return result.ok ? EXIT_CODES.OK : EXIT_CODES.VERIFY_OUTSIDE_ALLOWED;
+  }
+
+  throw new UsageError(
+    `Unknown subcommand "${subcommand}". Expected one of: pack, pack-expand, pack-verify.`
+  );
+}
+
+try {
+  const exitCode = main(process.argv.slice(2));
+  process.exitCode = exitCode;
+} catch (err) {
+  if (err instanceof PackError) {
+    process.stderr.write(
+      `${JSON.stringify({ ok: false, error: err.code, message: err.message })}\n`
+    );
+    process.exitCode = err.exitCode;
+  } else {
+    process.stderr.write(
+      `${JSON.stringify({ ok: false, error: "internal_error", message: "Unexpected error occurred." })}\n`
+    );
+    process.exitCode = 1;
+  }
+}

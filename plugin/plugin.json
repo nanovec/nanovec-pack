@@ -1,0 +1,28 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "author": {
+    "name": "Warifu Dev",
+    "url": "https://nanovec.dev"
+  },
+  "description": "Local test build: NanoVec code search plus Pack mode, where a strong model plans with NanoVec and a lighter model edits only the packed code. 100 free calls/month, no signup.",
+  "displayName": "NanoVec Pack (local)",
+  "homepage": "https://nanovec.dev",
+  "keywords": [
+    "code-search",
+    "impact-analysis",
+    "call-graph",
+    "token-saving",
+    "multilingual",
+    "mcp"
+  ],
+  "license": "MIT",
+  "logo": "assets/logo.png",
+  "name": "nanovec-pack",
+  "repository": "https://github.com/nanovec/nanovec-pack",
+  "suggestedPrompts": [
+    "/nanovec Fix this task automatically: plan with NanoVec, edit from a PACK, verify the diff and tests",
+    "/nanovec-plan Plan this task with NanoVec only and hand me a PACK for a lighter model to edit",
+    "Before editing this function, show its callers and affected tests"
+  ],
+  "version": "0.9.23"
+}
