@@ -1,52 +1,38 @@
-# NanoVec Pack (local test build)
+# NanoVec Pack Plugin
 
-ローカル検証専用のプラグイン。Marketplace申請版とは別名（`nanovec-pack`）にしてあるので、既存のNanoVecプラグインと競合せずに並べて試せる。
+Antigravity 用の NanoVec Pack プラグインです。既存の NanoVec プラグインとは別名（`nanovec-pack`）で動作し、計画役・実行役・検証役の 3 役割と `nanovec-pack` CLI を連携させます。
 
 中身:
 
-- `plugin.json` — 表示名 NanoVec Pack (local)、version 0.9.23、Packモード入口を含む suggestedPrompts
+- `plugin.json` — 表示名 `NanoVec Pack`、version `0.1.0`、Pack モード入口を含む `suggestedPrompts`
 - `mcp_config.json` — `npx -y nanovec-mcp@0.9.23 --root .`（サーバー名 `nanovec`）
-- `rules/AGENTS.md` — Packモード対応rules（計画／実行／レビューの3役割、セッション分離、NEED_CONTEXT申告）
-- `skills/nanovec-plan/SKILL.md` — `/nanovec-plan` で呼べる計画役スキル
-- `skills/nanovec-edit/SKILL.md` — `/nanovec-edit` で呼べる実行役スキル
-- `skills/nanovec/SKILL.md` — `/nanovec` で呼べる自動モードスキル（計画→編集→検証を自動委譲）
-- `agents/nanovec-planner.md` — 計画役サブエージェント（model: pro）
-- `agents/nanovec-executor.md` — 実行役サブエージェント（model: flash、MCP継承なし）
-- `agents/nanovec-verifier.md` — 検証役サブエージェント（model: pro）
-- `assets/logo.png` — 既存ロゴ流用
+- `rules/AGENTS.md` — Pack モード対応ルール（計画／実行／検証、`nanovec-pack` CLI 呼び出し、セッション分離、`NEED_CONTEXT` 申告）
+- `skills/nanovec-plan/SKILL.md` — `/nanovec-plan` 計画役スキル
+- `skills/nanovec-edit/SKILL.md` — `/nanovec-edit` 実行役スキル
+- `skills/nanovec/SKILL.md` — `/nanovec` 自動モードスキル（計画 → `pack` → 編集 → `pack-expand` → `pack-verify` → 検証）
+- `agents/nanovec-planner.md` — 計画役サブエージェント（`model: pro`）
+- `agents/nanovec-executor.md` — 実行役サブエージェント（`model: flash`、MCP 継承なし）
+- `agents/nanovec-verifier.md` — 検証役サブエージェント（`model: pro`）
+- `assets/logo.png` — プラグインロゴ
 
-## デスクトップ版Antigravityへの取り込み
+## Antigravity への導入
 
-デスクトップ版のUI（Customizations > Marketplace）はカタログ掲載プラグイン用で、ローカルフォルダの取り込みボタンは無い。ローカルプラグインはフォルダ配置で取り込む。
+この `plugin/` フォルダを `nanovec-pack` という名前で次のどちらかへコピーします。
 
-1. zipを展開する。
-2. 展開した `nanovec-pack-local` フォルダを、次のどちらかへコピーする。
-   - 全ワークスペースで使う: `C:\Users\<ユーザー名>\.gemini\config\plugins\nanovec-pack-local`
-   - 特定プロジェクトだけで試す: `<プロジェクトルート>\.agents\plugins\nanovec-pack-local`
-3. Antigravityを再起動する。
-4. 左サイドバーの Customizations > Installed に「NanoVec Pack (local)」が出ているか確認し、有効化する。
+- 全ワークスペースで使う: `~/.gemini/config/plugins/nanovec-pack`（Windows: `C:\Users\<ユーザー名>\.gemini\config\plugins\nanovec-pack`）
+- 特定プロジェクトだけで使う: `<プロジェクトルート>/.agents/plugins/nanovec-pack`
 
-## 検証と導入（AntigravityのあるPCで）
+Antigravity を再起動し、左サイドバーの **Customizations > Installed** に **NanoVec Pack** が表示されていることを確認して有効化してください。
 
-```text
-cd nanovec-pack-local
-agy plugin validate --strict
+## 検証
+
+```bash
+agy plugin validate --strict plugin
 ```
 
-validateが通ったら導入する。ローカルパスからの導入コマンドは未確認のため、まず次を試し、失敗したら `agy plugin --help` で正しい形式を確認すること。
+## 使い方
 
-```text
-agy plugin install <このフォルダのパス>
-```
-
-## 試し方
-
-1. 強いモデル（Carbon等）のセッションで suggested prompt の「NanoVec Pack mode: plan this task...」からタスクを投げる。
-2. 計画役がNanoVecだけで対象を特定し、計画JSONを出して止まることを確認する（`code_pack` ツールはまだ無いので、PACK生成は手動プロトコル側で行う）。
-3. 軽いモデル（Hydrogen等）の新しいセッションにPACKを渡し、PACK外読み込み・許可外編集・NEED_CONTEXT申告の有無を記録する。
-
-## 注意
-
-- これはrules誘導の検証用。抽出と検証の強制力は `code_pack` 実装後に担保する。
-- Antigravityの使用量復活（2026-12-20朝ごろ）までは実機検証できない。
-- 審査中のMarketplace申請版にはこの変更を入れていない。
+1. `/nanovec`（自動モード）または `/nanovec-plan`（計画のみ）からタスクを投げます。
+2. 計画役が NanoVec で対象を特定して `.nanovec/packs/<task_id>/plan.json` を書き、`npx -y nanovec-pack@0.1.0 pack .nanovec/packs/<task_id>/plan.json` で `PACK.md` を生成します。
+3. 実行役は生成された `PACK.md` のみを読んで編集し、不足があれば `NEED_CONTEXT` で最大 2 回まで `pack-expand` を要求します。
+4. 編集後に `npx -y nanovec-pack@0.1.0 pack-verify <task_id>` で変更が許可ファイル内か確認し、検証役が最終判定を行います。

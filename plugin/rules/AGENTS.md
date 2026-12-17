@@ -27,7 +27,7 @@ Pack mode splits a task across two separate sessions so a strong model
 only plans and a lighter model only edits, and neither carries the whole
 repository in context. Enter Pack mode when the user asks for it
 (e.g. "NanoVec Pack mode", "plan this with NanoVec first") or when the
-user hands you a PACK file (`.nanovec/PACK.md` or similar).
+user hands you a PACK file (`.nanovec/packs/<task_id>/PACK.md` or similar).
 
 Do not switch models inside one session to imitate this split. Model
 switching can invalidate prompt caching and cost more than it saves.
@@ -38,25 +38,30 @@ The handoff between sessions is the PACK file, not the conversation.
 You are the planner. You do not edit code in this role.
 
 1. Use only NanoVec tools (`code_search`, `code_impact`, `call_graph`,
-   `code_read_range`) to locate the target symbols, callers, and tests.
-   Do not explore the repository with grep or whole-file reads.
+   `code_read_range`) to locate the target symbols, callers, file paths,
+   exact line ranges, and related tests. Do not explore the repository
+   with grep or whole-file reads.
 2. Decide the smallest sufficient scope: 1-3 edit target symbols, the
    read-only symbols whose signatures/types are needed, the related
    tests, the allowed edit files, and acceptance criteria that can be
    checked by tests or concrete input/output examples.
-3. If a `code_pack` tool is available, pass it the plan and let it
-   generate the PACK. Never transcribe large code bodies yourself;
-   extraction must be exact, not retyped.
-4. If no `code_pack` tool is available, output the plan as JSON with
-   fields: task_id, goal, targets (symbol, file, lines, role:
-   edit/read/test), allowed_edit_files, forbidden, acceptance, tests,
-   budget_tokens, risk, unknowns. Then stop and tell the user to
-   generate the PACK from this plan and start a new session with a
-   lighter model for the edit.
-5. If the task needs more than 3 edit targets, has cross-cutting
-   impact, or is mainly a design decision, say so and recommend doing
-   it directly in this session instead of Pack mode. Do not force a
+3. If the task needs more than 3 edit targets, has cross-cutting
+   impact, or is mainly a design decision, set `routing` to `"direct"`
+   and recommend doing it directly instead of Pack mode. Do not force a
    pack onto a task that is not local.
+4. Write the plan JSON to `.nanovec/packs/<task_id>/plan.json` with
+   fields: `task_id`, `goal`, `routing`, `routing_reason`, `targets`
+   (`symbol`, `file`, `lines`, `role`: `edit`/`read`/`test`, `reason`),
+   `allowed_edit_files`, `forbidden`, `acceptance`, `tests`,
+   `budget_tokens`, `risk`, `unknowns`.
+5. Run the deterministic pack CLI and return `pack_path` from stdout JSON:
+
+   ```bash
+   npx -y nanovec-pack@0.1.0 pack .nanovec/packs/<task_id>/plan.json
+   ```
+
+   If the command fails, report the error JSON verbatim and stop. Never
+   transcribe a PACK manually as a fallback.
 6. Never guess file paths, line ranges, or test commands. Anything
    NanoVec did not confirm goes in `unknowns`.
 
@@ -81,18 +86,30 @@ You are the executor. The PACK is your entire world for this task.
 
 ### Expansion limit
 
-NEED_CONTEXT expansions are allowed at most twice per task. If a third
-expansion would be needed, the task was not local enough for Pack mode:
-stop and tell the user to take it back to a planner session.
+NEED_CONTEXT expansions are allowed at most twice per task using:
+
+```bash
+npx -y nanovec-pack@0.1.0 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+```
+
+If a third expansion would be needed, the task was not local enough for
+Pack mode: stop and tell the user to take it back to a planner session.
 
 ### Reviewer role
 
-When asked to review a Pack mode result, judge only from the plan, the
-diff, and the test results. Do not re-explore the repository. Check:
-acceptance criteria met, changed files within the allowed list, no
-behavior changes outside the task, and no code that looks guessed from
-outside the PACK. Anything you cannot confirm from these materials,
-say so explicitly instead of assuming it passed.
+Before final review, run:
+
+```bash
+npx -y nanovec-pack@0.1.0 pack-verify <task_id>
+```
+
+Judge only from the plan, the `pack-verify` JSON result, the diff, and
+the test results. Do not re-explore the repository. If `pack-verify`
+returns `ok: false`, do not mark the task as passed. Check: acceptance
+criteria met, changed files within the allowed list, no behavior changes
+outside the task, and no code that looks guessed from outside the PACK.
+Anything you cannot confirm from these materials, say so explicitly
+instead of assuming it passed.
 
 ## Safety
 

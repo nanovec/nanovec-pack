@@ -4,8 +4,8 @@
     "name": "Warifu Dev",
     "url": "https://nanovec.dev"
   },
-  "description": "Local test build: NanoVec code search plus Pack mode, where a strong model plans with NanoVec and a lighter model edits only the packed code. 100 free calls/month, no signup.",
-  "displayName": "NanoVec Pack (local)",
+  "description": "Plan with NanoVec, edit from a deterministic context pack, verify the diff. 100 free calls/month, no signup.",
+  "displayName": "NanoVec Pack",
   "homepage": "https://nanovec.dev",
   "keywords": [
     "code-search",
@@ -24,5 +24,5 @@
     "/nanovec-plan Plan this task with NanoVec only and hand me a PACK for a lighter model to edit",
     "Before editing this function, show its callers and affected tests"
   ],
-  "version": "0.9.23"
+  "version": "0.1.0"
 }
