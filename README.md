@@ -55,6 +55,7 @@ Reload Antigravity and enable **NanoVec Pack** under **Customizations > Installe
 - 強いモデルが NanoVec で対象を特定して書いた `plan.json` から、ローカル実ファイルの指定行をプログラムで正確に切り出し、`PACK.md` と `manifest.json` を生成するゼロ依存 CLI です。
 - パス脱出・シンボリックリンク脱出・秘密ファイル（`.env`、鍵、認証情報）・秘密らしき本文・予算超過をエラーで安全に停止します。
 - `pack-expand`（最大 2 回）で `NEED_CONTEXT` に対応し、`pack-verify` で編集が `allowed_edit_files` 内に収まっているかを判定します。
+- 詳しい仕組みと導入手順は [Qiita の解説記事](https://qiita.com/NanoVec/items/1e538db737a849515c13) を参照してください。
 
 ## License
 
