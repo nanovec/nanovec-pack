@@ -16,7 +16,7 @@
     "node": ">=18.0.0"
   },
   "bin": {
-    "nanovec-pack": "./bin/pack.mjs"
+    "nanovec-pack": "bin/pack.mjs"
   },
   "files": [
     "bin/",
