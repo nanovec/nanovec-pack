@@ -143,6 +143,7 @@ test("1. 正常系: plan.json から PACK.md と manifest.json を生成し実�
     assert.equal(out.manifest_path, ".nanovec/packs/task-basic-01/manifest.json");
     assert.equal(out.pack_version, 1);
     assert.equal(typeof out.estimated_tokens, "number");
+    assert.equal(typeof out.git_dirty, "boolean");
     assert.deepEqual(out.omitted, []);
 
     const packMd = fs.readFileSync(path.join(dir, out.pack_path), "utf8");
@@ -157,10 +158,10 @@ test("1. 正常系: plan.json から PACK.md と manifest.json を生成し実�
     assert.ok(
       packMd.includes(
         [
-          "export function beta(x, y) {",
-          "  const sum = x + y;",
-          "  return sum * 2;",
-          "}",
+          "5: export function beta(x, y) {",
+          "6:   const sum = x + y;",
+          "7:   return sum * 2;",
+          "8: }",
         ].join("\n")
       )
     );
@@ -241,8 +242,8 @@ test("2b. バッククォートを含むコードでもコードフェンスが�
     assert.equal(res.status, 0, res.stderr);
     const out = JSON.parse(res.stdout);
     const packMd = fs.readFileSync(path.join(dir, out.pack_path), "utf8");
-    assert.ok(packMd.includes("````js\nexport function delta() {"));
-    assert.ok(packMd.includes("return '```nested fence```';"));
+    assert.ok(packMd.includes("````js\n14: export function delta() {"));
+    assert.ok(packMd.includes("15:   return '```nested fence```';"));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -641,6 +642,230 @@ test("8b. pack-expand: 予算超過になる場合は終了コード5で拒否�
       "utf8"
     );
     assert.equal(afterManifest, beforeManifest);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function assertConformsToSchema(value, schema, label = "root") {
+  if (schema.type === "object") {
+    assert.ok(value !== null && typeof value === "object" && !Array.isArray(value), `${label}: must be object`);
+    if (Array.isArray(schema.required)) {
+      for (const req of schema.required) {
+        assert.ok(Object.prototype.hasOwnProperty.call(value, req), `${label}: missing required "${req}"`);
+      }
+    }
+    const props = schema.properties ?? {};
+    for (const [key, val] of Object.entries(value)) {
+      if (schema.additionalProperties === false) {
+        assert.ok(Object.prototype.hasOwnProperty.call(props, key), `${label}: unexpected key "${key}"`);
+      }
+      if (props[key]) {
+        assertConformsToSchema(val, props[key], `${label}.${key}`);
+      }
+    }
+  } else if (schema.type === "array") {
+    assert.ok(Array.isArray(value), `${label}: must be array`);
+    if (typeof schema.minItems === "number") {
+      assert.ok(value.length >= schema.minItems, `${label}: length < ${schema.minItems}`);
+    }
+    if (schema.items) {
+      value.forEach((item, idx) => assertConformsToSchema(item, schema.items, `${label}[${idx}]`));
+    }
+  } else if (schema.type === "string") {
+    assert.equal(typeof value, "string", `${label}: must be string`);
+    if (typeof schema.minLength === "number") {
+      assert.ok(value.length >= schema.minLength, `${label}: length < ${schema.minLength}`);
+    }
+    if (typeof schema.pattern === "string") {
+      assert.match(value, new RegExp(schema.pattern), `${label}: pattern mismatch`);
+    }
+    if (Array.isArray(schema.enum)) {
+      assert.ok(schema.enum.includes(value), `${label}: not in enum`);
+    }
+  } else if (schema.type === "integer") {
+    assert.ok(typeof value === "number" && Number.isInteger(value), `${label}: must be integer`);
+    if (typeof schema.minimum === "number") {
+      assert.ok(value >= schema.minimum, `${label}: < ${schema.minimum}`);
+    }
+  }
+}
+
+test("11. plan.schema.json が有効な JSON であり fixture/plan.json と examples/plan.example.json に整合する", () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "plan.schema.json"), "utf8"));
+  assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
+  assert.equal(schema.additionalProperties, false);
+  assert.equal(schema.properties.targets.items.additionalProperties, false);
+
+  const fixturePlan = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "plan.json"), "utf8"));
+  const examplePlan = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_ROOT, "examples", "plan.example.json"), "utf8")
+  );
+
+  assertConformsToSchema(fixturePlan, schema, "fixture/plan.json");
+  assertConformsToSchema(examplePlan, schema, "examples/plan.example.json");
+});
+
+test("12. git_dirty が作業ツリーの汚れを反映し、PACK.md に 1-based 行番号が付く", () => {
+  const dir = createSyntheticRepo();
+  initGitRepo(dir);
+  const planDir = makeTempDir("code-pack-plan-");
+  try {
+    const cleanPlanPath = writeFile(
+      planDir,
+      "plan-clean.json",
+      JSON.stringify(basePlan({ task_id: "task-clean" }))
+    );
+    const cleanRes = runCli(["pack", cleanPlanPath, "--root", dir]);
+    assert.equal(cleanRes.status, 0, cleanRes.stderr);
+    const cleanOut = JSON.parse(cleanRes.stdout);
+    assert.equal(cleanOut.git_dirty, false);
+
+    writeFile(dir, "src/helper.mjs", "export const dirty = true;\n");
+    const dirtyPlanPath = writeFile(
+      planDir,
+      "plan-dirty.json",
+      JSON.stringify(basePlan({ task_id: "task-dirty" }))
+    );
+    const dirtyRes = runCli(["pack", dirtyPlanPath, "--root", dir]);
+    assert.equal(dirtyRes.status, 0, dirtyRes.stderr);
+    const dirtyOut = JSON.parse(dirtyRes.stdout);
+    assert.equal(dirtyOut.git_dirty, true);
+    const packMd = fs.readFileSync(path.join(dir, dirtyOut.pack_path), "utf8");
+    assert.ok(packMd.includes("5: export function beta(x, y) {"));
+    assert.ok(packMd.includes("8: }"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(planDir, { recursive: true, force: true });
+  }
+});
+
+test("13. pack-guard: 許可内通過・範囲外拒否(終了コード6)・パストラバーサル/秘密ファイル拒否(終了コード4)・manifest不在時通過", () => {
+  const dir = createSyntheticRepo();
+  try {
+    // manifest 不在時は通常作業として通す
+    const noManifestRes = runCli([
+      "pack-guard",
+      "task-missing",
+      "--file",
+      "src/math.mjs",
+      "--root",
+      dir,
+    ]);
+    assert.equal(noManifestRes.status, 0, noManifestRes.stderr);
+    const noManifestOut = JSON.parse(noManifestRes.stdout);
+    assert.equal(noManifestOut.ok, true);
+    assert.equal(noManifestOut.allowed, true);
+    assert.equal(noManifestOut.no_manifest, true);
+
+    // --strict 指定時は manifest 不在を終了コード 3 で拒否
+    const strictRes = runCli([
+      "pack-guard",
+      "task-missing",
+      "--file",
+      "src/math.mjs",
+      "--root",
+      dir,
+      "--strict",
+    ]);
+    assert.equal(strictRes.status, 3);
+
+    // パック生成後の検証
+    const planPath = writeFile(
+      dir,
+      "plan.json",
+      JSON.stringify(basePlan({ task_id: "task-guard-01", allowed_edit_files: ["src/math.mjs"] }))
+    );
+    const packRes = runCli(["pack", planPath, "--root", dir]);
+    assert.equal(packRes.status, 0, packRes.stderr);
+
+    // 許可ファイル内 → 終了コード 0
+    const okRes = runCli(["pack-guard", "task-guard-01", "--file", "src/math.mjs", "--root", dir]);
+    assert.equal(okRes.status, 0, okRes.stderr);
+    assert.deepEqual(JSON.parse(okRes.stdout), {
+      ok: true,
+      allowed: true,
+      file: "src/math.mjs",
+    });
+
+    // 許可外ファイル → 終了コード 6
+    const denyRes = runCli([
+      "pack-guard",
+      "task-guard-01",
+      "--file",
+      "src/helper.mjs",
+      "--root",
+      dir,
+    ]);
+    assert.equal(denyRes.status, 6);
+    assert.deepEqual(JSON.parse(denyRes.stdout), {
+      ok: false,
+      allowed: false,
+      file: "src/helper.mjs",
+      allowed_edit_files: ["src/math.mjs"],
+      hint: "Use NEED_CONTEXT if additional files are required.",
+    });
+
+    // パストラバーサル / 絶対パス / 秘密ファイル → 終了コード 4
+    for (const badPath of ["../outside.txt", "/etc/passwd", ".env"]) {
+      const secRes = runCli(["pack-guard", "task-guard-01", "--file", badPath, "--root", dir]);
+      assert.equal(secRes.status, 4, `expected exit 4 for ${badPath}`);
+      assert.equal(JSON.parse(secRes.stderr).error, "security_error");
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("14. plugin/hooks.json と pack-guard-hook.mjs が PreToolUse で許可内を通し範囲外を拒否する", () => {
+  const hooksJson = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_ROOT, "plugin", "hooks.json"), "utf8")
+  );
+  assert.equal(hooksJson["pack-guard"].enabled, true);
+  assert.equal(hooksJson["pack-guard"].PreToolUse[0].matcher, "edit_file|write_file");
+
+  const hookScript = path.join(PROJECT_ROOT, "plugin", "scripts", "pack-guard-hook.mjs");
+  const dir = createSyntheticRepo();
+  try {
+    const runHook = (payload) =>
+      spawnSync(process.execPath, [hookScript], {
+        input: JSON.stringify(payload),
+        encoding: "utf8",
+      });
+
+    // manifest 不在時は通過
+    const noPack = runHook({
+      toolCall: { name: "edit_file", args: { Path: path.join(dir, "src", "helper.mjs") } },
+      cwd: dir,
+    });
+    assert.equal(noPack.status, 0);
+    assert.deepEqual(JSON.parse(noPack.stdout), {});
+
+    // PACK 生成後
+    const planPath = writeFile(
+      dir,
+      "plan.json",
+      JSON.stringify(basePlan({ task_id: "task-hook-01", allowed_edit_files: ["src/math.mjs"] }))
+    );
+    assert.equal(runCli(["pack", planPath, "--root", dir]).status, 0);
+
+    // 許可内 → allow ({})
+    const allowed = runHook({
+      toolCall: { name: "edit_file", args: { Path: path.join(dir, "src", "math.mjs") } },
+      cwd: dir,
+    });
+    assert.equal(allowed.status, 0);
+    assert.deepEqual(JSON.parse(allowed.stdout), {});
+
+    // 範囲外 → exit 0 + decision: deny
+    const denied = runHook({
+      toolCall: { name: "write_file", args: { Path: path.join(dir, "src", "helper.mjs") } },
+      cwd: dir,
+    });
+    assert.equal(denied.status, 0);
+    const deniedOut = JSON.parse(denied.stdout);
+    assert.equal(deniedOut.decision, "deny");
+    assert.ok(deniedOut.reason.includes("NEED_CONTEXT"));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

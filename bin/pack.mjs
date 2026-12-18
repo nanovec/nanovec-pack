@@ -5,8 +5,11 @@ import {
   UsageError,
   runPack,
   runPackExpand,
+  runPackGuard,
   runPackVerify,
 } from "../src/pack.mjs";
+
+const BOOLEAN_OPTIONS = new Set(["strict"]);
 
 function parseArgs(argv) {
   const positionals = [];
@@ -18,6 +21,10 @@ function parseArgs(argv) {
       const key = token.slice(2);
       if (!key) {
         throw new UsageError(`Invalid option "${token}".`);
+      }
+      if (BOOLEAN_OPTIONS.has(key)) {
+        options[key] = true;
+        continue;
       }
       if (i + 1 >= argv.length) {
         throw new UsageError(`Option "--${key}" requires a value.`);
@@ -43,7 +50,7 @@ function assertAllowedOptions(options, allowedKeys, commandName) {
 function main(argv) {
   if (argv.length === 0) {
     throw new UsageError(
-      "Subcommand required: pack <plan.json> | pack-expand <task_id> ... | pack-verify <task_id>"
+      "Subcommand required: pack <plan.json> | pack-expand <task_id> ... | pack-verify <task_id> | pack-guard <task_id> --file <path>"
     );
   }
 
@@ -100,8 +107,25 @@ function main(argv) {
     return result.ok ? EXIT_CODES.OK : EXIT_CODES.VERIFY_OUTSIDE_ALLOWED;
   }
 
+  if (subcommand === "pack-guard") {
+    assertAllowedOptions(options, new Set(["file", "root", "strict"]), "pack-guard");
+    if (positionals.length !== 1) {
+      throw new UsageError(
+        "Usage: pack-guard <task_id> --file <target_path> [--root <dir>] [--strict]"
+      );
+    }
+    const result = runPackGuard({
+      taskId: positionals[0],
+      file: options.file,
+      rootDir: options.root ?? process.cwd(),
+      strict: Boolean(options.strict),
+    });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return result.ok ? EXIT_CODES.OK : EXIT_CODES.VERIFY_OUTSIDE_ALLOWED;
+  }
+
   throw new UsageError(
-    `Unknown subcommand "${subcommand}". Expected one of: pack, pack-expand, pack-verify.`
+    `Unknown subcommand "${subcommand}". Expected one of: pack, pack-expand, pack-verify, pack-guard.`
   );
 }
 

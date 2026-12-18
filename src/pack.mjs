@@ -833,7 +833,7 @@ function buildPackArtifacts({
     const fileData = fileCache.get(block.file);
     const slice = fileData.lines.slice(block.start - 1, block.end);
     assertNoSecretContent(slice, block.start, block.file);
-    const snippet = slice.join("\n");
+    const snippet = slice.map((line, idx) => `${block.start + idx}: ${line}`).join("\n");
     return {
       ...block,
       lines: `${block.start}-${block.end}`,
@@ -959,6 +959,7 @@ function buildPackArtifacts({
     manifest_path: manifestPath,
     pack_version: packVersion,
     estimated_tokens: rendered.estimatedTokens,
+    git_dirty: gitInfo.git_dirty,
     omitted,
   };
 }
@@ -1192,5 +1193,71 @@ export function runPackVerify({ taskId, rootDir = process.cwd() } = {}) {
     ok: outside.length === 0,
     changed,
     outside,
+  };
+}
+
+export function runPackGuard({ taskId, file, rootDir = process.cwd(), strict = false } = {}) {
+  const validTaskId = validateTaskId(taskId);
+
+  if (!file || typeof file !== "string" || file.trim().length === 0) {
+    throw new UsageError("pack-guard requires --file <target_path>.");
+  }
+
+  let realRoot;
+  try {
+    realRoot = fs.realpathSync(rootDir);
+  } catch {
+    throw new UsageError(`Workspace root directory does not exist: "${rootDir}".`);
+  }
+
+  const { relPath } = normalizeAndValidateRelPath(file, realRoot, { mustExist: false });
+  assertNotSecretFile(relPath);
+
+  const manifestAbsPath = path.join(realRoot, ".nanovec", "packs", validTaskId, "manifest.json");
+  if (!fs.existsSync(manifestAbsPath)) {
+    if (strict) {
+      throw new PlanValidationError(
+        `Existing pack manifest not found for task "${validTaskId}". Run "pack" first.`
+      );
+    }
+    return {
+      ok: true,
+      allowed: true,
+      file: relPath,
+      no_manifest: true,
+    };
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestAbsPath, "utf8"));
+  } catch (err) {
+    throw new PlanValidationError(`Failed to read manifest.json: ${err.message}`);
+  }
+
+  const allowedList = manifest?.plan?.allowed_edit_files;
+  if (!Array.isArray(allowedList)) {
+    throw new PlanValidationError("manifest.json is missing plan.allowed_edit_files.");
+  }
+
+  const normalizedAllowed = allowedList.map(
+    (p) => normalizeAndValidateRelPath(p, realRoot, { mustExist: false }).relPath
+  );
+  const allowedSet = new Set(normalizedAllowed);
+
+  if (allowedSet.has(relPath)) {
+    return {
+      ok: true,
+      allowed: true,
+      file: relPath,
+    };
+  }
+
+  return {
+    ok: false,
+    allowed: false,
+    file: relPath,
+    allowed_edit_files: normalizedAllowed,
+    hint: "Use NEED_CONTEXT if additional files are required.",
   };
 }

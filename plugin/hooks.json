@@ -1,0 +1,17 @@
+{
+  "pack-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/pack-guard-hook.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

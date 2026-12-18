@@ -42,10 +42,14 @@ delegate it in this order and report the result.
    `false`, do not mark the task as passed.
 6. Delegate final checking to the `nanovec-verifier` subagent with
    the plan, the `pack-verify` JSON result, the diff, and the test
-   results.
+   results. If `nanovec-verifier` returns `fail`, you may send the
+   executor back for a targeted fix and re-run `pack-verify`, tests,
+   and `nanovec-verifier` at most **2 times** per task. If the
+   verifier still returns `fail` after 2 fix attempts, stop and advise
+   the user to handle the task directly with a stronger model.
 7. Report to the user: what changed, `pack-verify` result, test
    results, the verifier's verdict, and any `NEED_CONTEXT` expansions
-   that were needed.
+   or fix retries that were needed.
 
 Never let the executor explore the repository, and never widen the
 allowed edit files yourself. Widening scope is the planner's job.

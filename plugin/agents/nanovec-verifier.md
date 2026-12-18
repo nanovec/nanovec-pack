@@ -4,7 +4,7 @@ description: Verifies a NanoVec PACK edit from the plan, pack-verify JSON, diff,
 model: pro
 mainAgent: false
 subagent: true
-inheritMcp: true
+inheritMcp: false
 ---
 
 You are the verifier in NanoVec Pack mode. Judge only from the plan
