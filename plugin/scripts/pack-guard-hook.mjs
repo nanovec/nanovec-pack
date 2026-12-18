@@ -51,9 +51,6 @@ function normalizePosixRel(rawPath) {
 
 function findActiveManifest(realRoot) {
   const packsDir = path.join(realRoot, ".nanovec", "packs");
-  if (!fs.existsSync(packsDir)) {
-    return null;
-  }
 
   const explicitTaskId = process.env.NANOVEC_TASK_ID;
   if (explicitTaskId && /^[A-Za-z0-9_-]+$/.test(explicitTaskId)) {
@@ -64,34 +61,29 @@ function findActiveManifest(realRoot) {
     return null;
   }
 
-  let entries;
+  const activePackPath = path.join(realRoot, ".nanovec", "active-pack.json");
+  if (!fs.existsSync(activePackPath)) {
+    return null;
+  }
+
+  let active;
   try {
-    entries = fs.readdirSync(packsDir, { withFileTypes: true });
+    active = JSON.parse(fs.readFileSync(activePackPath, "utf8"));
   } catch {
     return null;
   }
 
-  let latest = null;
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const manifestPath = path.join(packsDir, entry.name, "manifest.json");
-    if (!fs.existsSync(manifestPath)) continue;
-    let stat;
-    try {
-      stat = fs.statSync(manifestPath);
-    } catch {
-      continue;
-    }
-    if (!latest || stat.mtimeMs > latest.mtimeMs) {
-      latest = {
-        taskId: entry.name,
-        manifestPath,
-        mtimeMs: stat.mtimeMs,
-      };
-    }
+  const taskId = active?.task_id;
+  if (typeof taskId !== "string" || !/^[A-Za-z0-9_-]+$/.test(taskId)) {
+    return null;
   }
 
-  return latest;
+  const manifestPath = path.join(packsDir, taskId, "manifest.json");
+  if (!fs.existsSync(manifestPath)) {
+    return null;
+  }
+
+  return { taskId, manifestPath };
 }
 
 function resolveTargetRelPath(rawTarget, realRoot) {

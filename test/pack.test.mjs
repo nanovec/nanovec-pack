@@ -826,6 +826,8 @@ test("14. plugin/hooks.json と pack-guard-hook.mjs が PreToolUse で許可内�
 
   const hookScript = path.join(PROJECT_ROOT, "plugin", "scripts", "pack-guard-hook.mjs");
   const dir = createSyntheticRepo();
+  initGitRepo(dir);
+  const planDir = makeTempDir("code-pack-hook-plan-");
   try {
     const runHook = (payload) =>
       spawnSync(process.execPath, [hookScript], {
@@ -833,7 +835,7 @@ test("14. plugin/hooks.json と pack-guard-hook.mjs が PreToolUse で許可内�
         encoding: "utf8",
       });
 
-    // manifest 不在時は通過
+    // active-pack.json 不在時は通過
     const noPack = runHook({
       toolCall: { name: "edit_file", args: { Path: path.join(dir, "src", "helper.mjs") } },
       cwd: dir,
@@ -841,13 +843,16 @@ test("14. plugin/hooks.json と pack-guard-hook.mjs が PreToolUse で許可内�
     assert.equal(noPack.status, 0);
     assert.deepEqual(JSON.parse(noPack.stdout), {});
 
-    // PACK 生成後
+    // PACK 生成後 → active-pack.json が作られガードが有効になる
     const planPath = writeFile(
-      dir,
+      planDir,
       "plan.json",
       JSON.stringify(basePlan({ task_id: "task-hook-01", allowed_edit_files: ["src/math.mjs"] }))
     );
     assert.equal(runCli(["pack", planPath, "--root", dir]).status, 0);
+    const activePackPath = path.join(dir, ".nanovec", "active-pack.json");
+    assert.equal(fs.existsSync(activePackPath), true);
+    assert.equal(JSON.parse(fs.readFileSync(activePackPath, "utf8")).task_id, "task-hook-01");
 
     // 許可内 → allow ({})
     const allowed = runHook({
@@ -866,7 +871,43 @@ test("14. plugin/hooks.json と pack-guard-hook.mjs が PreToolUse で許可内�
     const deniedOut = JSON.parse(denied.stdout);
     assert.equal(deniedOut.decision, "deny");
     assert.ok(deniedOut.reason.includes("NEED_CONTEXT"));
+
+    // pack-verify が ok: true のとき active-pack.json が削除され、履歴は残しつつ通常作業が通過する
+    const verifyRes = runCli(["pack-verify", "task-hook-01", "--root", dir]);
+    assert.equal(verifyRes.status, 0, verifyRes.stderr);
+    assert.equal(fs.existsSync(activePackPath), false);
+    assert.equal(
+      fs.existsSync(path.join(dir, ".nanovec", "packs", "task-hook-01", "manifest.json")),
+      true
+    );
+
+    const afterVerify = runHook({
+      toolCall: { name: "write_file", args: { Path: path.join(dir, "src", "helper.mjs") } },
+      cwd: dir,
+    });
+    assert.equal(afterVerify.status, 0);
+    assert.deepEqual(JSON.parse(afterVerify.stdout), {});
+
+    // pack-close でも active-pack.json を明示解除できる
+    assert.equal(runCli(["pack", planPath, "--root", dir]).status, 0);
+    assert.equal(fs.existsSync(activePackPath), true);
+    const closeRes = runCli(["pack-close", "task-hook-01", "--root", dir]);
+    assert.equal(closeRes.status, 0, closeRes.stderr);
+    assert.deepEqual(JSON.parse(closeRes.stdout), {
+      ok: true,
+      closed: true,
+      task_id: "task-hook-01",
+    });
+    assert.equal(fs.existsSync(activePackPath), false);
+
+    const afterClose = runHook({
+      toolCall: { name: "write_file", args: { Path: path.join(dir, "src", "helper.mjs") } },
+      cwd: dir,
+    });
+    assert.equal(afterClose.status, 0);
+    assert.deepEqual(JSON.parse(afterClose.stdout), {});
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(planDir, { recursive: true, force: true });
   }
 });

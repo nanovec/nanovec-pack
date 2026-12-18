@@ -951,6 +951,10 @@ function buildPackArtifacts({
   if (rawPlanText !== undefined) {
     atomicWriteFile(path.join(packAbsDir, "plan.json"), rawPlanText);
   }
+  atomicWriteFile(
+    path.join(realRoot, ".nanovec", "active-pack.json"),
+    `${JSON.stringify({ task_id: normalizedPlan.task_id, updated_at: generatedAt }, null, 2)}\n`
+  );
 
   return {
     ok: true,
@@ -1188,9 +1192,14 @@ export function runPackVerify({ taskId, rootDir = process.cwd() } = {}) {
 
   const changed = Array.from(changedSet).sort();
   const outside = changed.filter((f) => !allowedSet.has(f));
+  const ok = outside.length === 0;
+
+  if (ok) {
+    clearActivePackFile(realRoot, validTaskId);
+  }
 
   return {
-    ok: outside.length === 0,
+    ok,
     changed,
     outside,
   };
@@ -1259,5 +1268,47 @@ export function runPackGuard({ taskId, file, rootDir = process.cwd(), strict = f
     file: relPath,
     allowed_edit_files: normalizedAllowed,
     hint: "Use NEED_CONTEXT if additional files are required.",
+  };
+}
+
+function clearActivePackFile(realRoot, expectedTaskId = null) {
+  const activePath = path.join(realRoot, ".nanovec", "active-pack.json");
+  if (!fs.existsSync(activePath)) {
+    return { closed: false, task_id: null };
+  }
+
+  let activeTaskId = null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(activePath, "utf8"));
+    if (typeof parsed?.task_id === "string") {
+      activeTaskId = parsed.task_id;
+    }
+  } catch {
+    // Treat unreadable active-pack.json as stale and remove it.
+  }
+
+  if (expectedTaskId && activeTaskId && activeTaskId !== expectedTaskId) {
+    return { closed: false, task_id: activeTaskId };
+  }
+
+  fs.rmSync(activePath, { force: true });
+  return { closed: true, task_id: activeTaskId };
+}
+
+export function runPackClose({ taskId, rootDir = process.cwd() } = {}) {
+  const validTaskId = taskId !== undefined ? validateTaskId(taskId) : null;
+
+  let realRoot;
+  try {
+    realRoot = fs.realpathSync(rootDir);
+  } catch {
+    throw new UsageError(`Workspace root directory does not exist: "${rootDir}".`);
+  }
+
+  const { closed, task_id } = clearActivePackFile(realRoot, validTaskId);
+  return {
+    ok: true,
+    closed,
+    task_id,
   };
 }

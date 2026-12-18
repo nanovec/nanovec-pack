@@ -4,6 +4,7 @@ import {
   PackError,
   UsageError,
   runPack,
+  runPackClose,
   runPackExpand,
   runPackGuard,
   runPackVerify,
@@ -50,7 +51,7 @@ function assertAllowedOptions(options, allowedKeys, commandName) {
 function main(argv) {
   if (argv.length === 0) {
     throw new UsageError(
-      "Subcommand required: pack <plan.json> | pack-expand <task_id> ... | pack-verify <task_id> | pack-guard <task_id> --file <path>"
+      "Subcommand required: pack <plan.json> | pack-expand <task_id> ... | pack-verify <task_id> | pack-guard <task_id> --file <path> | pack-close [<task_id>]"
     );
   }
 
@@ -124,8 +125,21 @@ function main(argv) {
     return result.ok ? EXIT_CODES.OK : EXIT_CODES.VERIFY_OUTSIDE_ALLOWED;
   }
 
+  if (subcommand === "pack-close") {
+    assertAllowedOptions(options, new Set(["root"]), "pack-close");
+    if (positionals.length > 1) {
+      throw new UsageError("Usage: pack-close [<task_id>] [--root <dir>]");
+    }
+    const result = runPackClose({
+      taskId: positionals[0],
+      rootDir: options.root ?? process.cwd(),
+    });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return EXIT_CODES.OK;
+  }
+
   throw new UsageError(
-    `Unknown subcommand "${subcommand}". Expected one of: pack, pack-expand, pack-verify, pack-guard.`
+    `Unknown subcommand "${subcommand}". Expected one of: pack, pack-expand, pack-verify, pack-guard, pack-close.`
   );
 }
 
