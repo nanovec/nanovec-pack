@@ -5,7 +5,7 @@ Antigravity 用の NanoVec Pack プラグインです。既存の NanoVec プラ
 中身:
 
 - `plugin.json` — 表示名 `NanoVec Pack`、version `0.1.0`、Pack モード入口を含む `suggestedPrompts`
-- `mcp_config.json` — `npx -y nanovec-mcp@0.9.25 --root .`（サーバー名 `nanovec`）
+- `mcp_config.json` — `npx -y nanovec-mcp@0.9.26 --root .`（サーバー名 `nanovec`）
 - `rules/AGENTS.md` — Pack モード対応ルール（計画／実行／検証、`nanovec-pack` CLI 呼び出し、セッション分離、`NEED_CONTEXT` 申告）
 - `skills/nanovec-plan/SKILL.md` — `/nanovec-plan` 計画役スキル
 - `skills/nanovec-edit/SKILL.md` — `/nanovec-edit` 実行役スキル
