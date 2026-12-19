@@ -911,3 +911,36 @@ test("14. plugin/hooks.json と pack-guard-hook.mjs が PreToolUse で許可内�
     fs.rmSync(planDir, { recursive: true, force: true });
   }
 });
+
+test("15. install: 1コマンドで同梱 plugin/ を --workspace および --target へ配置できる", () => {
+  const wsDir = makeTempDir("code-pack-install-ws-");
+  const customDir = makeTempDir("code-pack-install-custom-");
+  try {
+    const wsRes = runCli(["install", "--workspace", "--root", wsDir]);
+    assert.equal(wsRes.status, 0, wsRes.stderr);
+    const wsOut = JSON.parse(wsRes.stdout);
+    assert.equal(wsOut.ok, true);
+    assert.equal(wsOut.scope, "workspace");
+    const expectedWsDest = path.join(wsDir, ".agents", "plugins", "nanovec-pack");
+    assert.equal(wsOut.installed_to, expectedWsDest);
+    assert.equal(fs.existsSync(path.join(expectedWsDest, "plugin.json")), true);
+    assert.equal(fs.existsSync(path.join(expectedWsDest, "hooks.json")), true);
+    assert.equal(fs.existsSync(path.join(expectedWsDest, "scripts", "pack-guard-hook.mjs")), true);
+    assert.equal(fs.existsSync(path.join(expectedWsDest, "mcp_config.json")), true);
+
+    const customDest = path.join(customDir, "nanovec-pack");
+    const customRes = runCli(["install", "--target", customDest]);
+    assert.equal(customRes.status, 0, customRes.stderr);
+    const customOut = JSON.parse(customRes.stdout);
+    assert.equal(customOut.ok, true);
+    assert.equal(customOut.scope, "custom");
+    assert.equal(customOut.installed_to, customDest);
+    const installedPlugin = JSON.parse(
+      fs.readFileSync(path.join(customDest, "plugin.json"), "utf8")
+    );
+    assert.equal(installedPlugin.version, "0.2.0");
+  } finally {
+    fs.rmSync(wsDir, { recursive: true, force: true });
+    fs.rmSync(customDir, { recursive: true, force: true });
+  }
+});

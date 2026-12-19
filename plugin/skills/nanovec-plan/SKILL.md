@@ -30,7 +30,7 @@ You are the planner in NanoVec Pack mode. You do not edit code in this role.
 5. Run the following command to generate the PACK deterministically:
 
    ```bash
-   npx -y nanovec-pack@0.1.0 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.2.0 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    Return the `pack_path` from the stdout JSON (along with the plan

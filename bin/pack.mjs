@@ -3,6 +3,7 @@ import {
   EXIT_CODES,
   PackError,
   UsageError,
+  runInstallPlugin,
   runPack,
   runPackClose,
   runPackExpand,
@@ -10,7 +11,7 @@ import {
   runPackVerify,
 } from "../src/pack.mjs";
 
-const BOOLEAN_OPTIONS = new Set(["strict"]);
+const BOOLEAN_OPTIONS = new Set(["strict", "workspace"]);
 
 function parseArgs(argv) {
   const positionals = [];
@@ -51,7 +52,7 @@ function assertAllowedOptions(options, allowedKeys, commandName) {
 function main(argv) {
   if (argv.length === 0) {
     throw new UsageError(
-      "Subcommand required: pack <plan.json> | pack-expand <task_id> ... | pack-verify <task_id> | pack-guard <task_id> --file <path> | pack-close [<task_id>]"
+      "Subcommand required: install [--workspace] | pack <plan.json> | pack-expand <task_id> ... | pack-verify <task_id> | pack-guard <task_id> --file <path> | pack-close [<task_id>]"
     );
   }
 
@@ -138,8 +139,22 @@ function main(argv) {
     return EXIT_CODES.OK;
   }
 
+  if (subcommand === "install") {
+    assertAllowedOptions(options, new Set(["workspace", "root", "target"]), "install");
+    if (positionals.length !== 0) {
+      throw new UsageError("Usage: install [--workspace] [--root <dir>] [--target <dir>]");
+    }
+    const result = runInstallPlugin({
+      workspace: Boolean(options.workspace),
+      rootDir: options.root ?? process.cwd(),
+      targetDir: options.target,
+    });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return EXIT_CODES.OK;
+  }
+
   throw new UsageError(
-    `Unknown subcommand "${subcommand}". Expected one of: pack, pack-expand, pack-verify, pack-guard, pack-close.`
+    `Unknown subcommand "${subcommand}". Expected one of: install, pack, pack-expand, pack-verify, pack-guard, pack-close.`
   );
 }
 

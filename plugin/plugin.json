@@ -24,5 +24,5 @@
     "/nanovec-plan Plan this task with NanoVec only and hand me a PACK for a lighter model to edit",
     "Before editing this function, show its callers and affected tests"
   ],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

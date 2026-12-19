@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const EXIT_CODES = Object.freeze({
   OK: 0,
@@ -1310,5 +1312,62 @@ export function runPackClose({ taskId, rootDir = process.cwd() } = {}) {
     ok: true,
     closed,
     task_id,
+  };
+}
+
+export function runInstallPlugin({ workspace = false, rootDir = process.cwd(), targetDir } = {}) {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const pluginSrcDir = path.resolve(__dirname, "..", "plugin");
+  if (!fs.existsSync(path.join(pluginSrcDir, "plugin.json"))) {
+    throw new PackError("install_error", 1, "Bundled plugin/ directory not found in package.");
+  }
+
+  let scope;
+  let destDir;
+  if (targetDir !== undefined) {
+    if (typeof targetDir !== "string" || targetDir.trim().length === 0) {
+      throw new UsageError("--target requires a non-empty directory path.");
+    }
+    scope = "custom";
+    destDir = path.resolve(targetDir);
+  } else if (workspace) {
+    scope = "workspace";
+    destDir = path.join(path.resolve(rootDir), ".agents", "plugins", "nanovec-pack");
+  } else {
+    scope = "global";
+    destDir = path.join(os.homedir(), ".gemini", "config", "plugins", "nanovec-pack");
+  }
+
+  const parsedRoot = path.parse(destDir).root;
+  if (destDir === parsedRoot || destDir === path.resolve(os.homedir())) {
+    throw new SecurityError(`Refusing to install plugin directly into "${destDir}".`);
+  }
+  if (path.resolve(destDir) === pluginSrcDir) {
+    throw new UsageError("Target directory cannot be the bundled plugin source directory.");
+  }
+
+  fs.mkdirSync(path.dirname(destDir), { recursive: true });
+  fs.rmSync(destDir, { recursive: true, force: true });
+  fs.cpSync(pluginSrcDir, destDir, { recursive: true });
+
+  if (process.platform !== "win32") {
+    const hookPath = path.join(destDir, "scripts", "pack-guard-hook.mjs");
+    if (fs.existsSync(hookPath)) {
+      try {
+        fs.chmodSync(hookPath, 0o755);
+      } catch {
+        // Ignore chmod errors on non-POSIX filesystems.
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    scope,
+    installed_to: destDir,
+    next_steps: [
+      "Reload Antigravity, open Customizations > Installed, and enable NanoVec Pack.",
+      "Run /nanovec (full auto) or /nanovec-plan (plan + PACK.md only).",
+    ],
   };
 }

@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "nanovec": {
+    "nanovec-code": {
       "command": "npx",
       "args": [
         "-y",

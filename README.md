@@ -1,25 +1,53 @@
 # NanoVec Pack (`nanovec-pack`)
 
-Deterministic context pack CLI and agent plugin for **NanoVec Pack mode**.
+Deterministic context pack CLI and Antigravity plugin for **NanoVec Pack mode**.
 
-A strong planner model locates targets using [NanoVec Code MCP](https://nanovec.dev) and writes a `plan.json`. `nanovec-pack` deterministically extracts the exact line ranges from local files into `.nanovec/packs/<task_id>/PACK.md` so a lighter executor model can edit safely without exploring the repository or copying code by hand.
+A strong planner model locates targets using [NanoVec Code MCP](https://nanovec.dev) and writes a `plan.json`. `nanovec-pack` deterministically extracts exact 1-based line-numbered ranges from local files into `.nanovec/packs/<task_id>/PACK.md` so a lighter executor model (such as Gemini Flash or Gemini Helium) can edit safely without exploring the repository or copying code by hand.
 
 - **Zero dependencies**: Node.js 18+ built-in modules only.
 - **Deterministic**: Same `plan.json` + same file state produces the same `PACK.md` (excluding timestamp).
-- **Fail-safe**: Blocks path traversal, symlink escapes, secret files (`.env`, keys, credentials), secret-like literals, and budget overflows instead of silently dropping edit/test targets.
+- **Fail-safe**: Blocks path traversal, symlink escapes, secret files (`.env`, keys, credentials), secret-like literals, budget overflows, and out-of-scope edits (`PreToolUse` hook + `pack-guard` / `pack-verify`).
 
-## Usage
+## Quick Install (Antigravity Plugin — 1 Command)
+
+Install the bundled **NanoVec Pack** plugin (`rules/`, `skills/`, `agents/`, `hooks.json`, `scripts/`, `mcp_config.json`) without cloning the repository:
 
 ```bash
-# 1. Generate PACK.md and manifest.json from plan.json
-npx -y nanovec-pack@0.1.0 pack .nanovec/packs/<task_id>/plan.json [--root <dir>]
+# Global install (~/.gemini/config/plugins/nanovec-pack)
+npx -y nanovec-pack@latest install
+
+# Or workspace-only install (<project-root>/.agents/plugins/nanovec-pack)
+npx -y nanovec-pack@latest install --workspace
+```
+
+Reload Antigravity, open **Customizations > Installed**, and enable **NanoVec Pack**. Then run `/nanovec` (full auto) or `/nanovec-plan` (plan + `PACK.md` only).
+
+- **Windows note**: If PowerShell execution policy blocks `npx`, run the command in Command Prompt (`cmd`) or Git Bash.
+- **Avoiding duplicate MCP servers**: The plugin registers `nanovec-code` (`nanovec-mcp@0.9.29`), matching `nanovec-mcp setup`. If you already added `nanovec-code` manually in `.mcp.json`, you can rely on the plugin's bundled entry or keep a single definition.
+
+See [plugin/README.md](./plugin/README.md) for plugin internals.
+
+## CLI Usage
+
+```bash
+# 0. Install the Antigravity plugin (global or --workspace)
+npx -y nanovec-pack@latest install [--workspace] [--root <dir>]
+
+# 1. Generate PACK.md, manifest.json, and .nanovec/active-pack.json from plan.json
+npx -y nanovec-pack@latest pack .nanovec/packs/<task_id>/plan.json [--root <dir>]
 
 # 2. Expand an existing PACK on NEED_CONTEXT (up to 2 times per task)
-npx -y nanovec-pack@0.1.0 pack-expand <task_id> \
+npx -y nanovec-pack@latest pack-expand <task_id> \
   --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>" [--root <dir>]
 
-# 3. Verify git changes stay within allowed_edit_files (.nanovec/ ignored)
-npx -y nanovec-pack@0.1.0 pack-verify <task_id> [--root <dir>]
+# 3. Pre-edit guard check against allowed_edit_files
+npx -y nanovec-pack@latest pack-guard <task_id> --file <target_path> [--root <dir>] [--strict]
+
+# 4. Verify git changes stay within allowed_edit_files (.nanovec/ ignored; clears active-pack.json on pass)
+npx -y nanovec-pack@latest pack-verify <task_id> [--root <dir>]
+
+# 5. Manually clear .nanovec/active-pack.json to exit Pack guard mode
+npx -y nanovec-pack@latest pack-close [<task_id>] [--root <dir>]
 ```
 
 ### Exit Codes
@@ -31,31 +59,23 @@ npx -y nanovec-pack@0.1.0 pack-verify <task_id> [--root <dir>]
 | `3` | Plan validation error (including `routing: "direct"`, invalid lines, unknown fields, duplicate/limit-exceeded expand) |
 | `4` | Security error (path traversal, symlink escape, secret file, or secret-like content; values never printed) |
 | `5` | Budget exceeded |
-| `6` | `pack-verify` found modified/untracked files outside `allowed_edit_files` |
+| `6` | `pack-verify` or `pack-guard` found a file outside `allowed_edit_files` |
 
 ## Local Development & Tests
 
 ```bash
 npm test
+agy plugin validate --strict plugin
 ```
 
 See `plan.schema.json`, `PACK_TEMPLATE.md`, `examples/plan.example.json`, and `fixture/` for schema and sample inputs.
 
-## Antigravity Plugin
-
-The `plugin/` directory contains the **NanoVec Pack** Antigravity plugin (`rules/`, `skills/`, `agents/`, `mcp_config.json`, `plugin.json`). Copy `plugin/` as `nanovec-pack` to:
-
-- Global: `~/.gemini/config/plugins/nanovec-pack` (Windows: `C:\Users\<username>\.gemini\config\plugins\nanovec-pack`)
-- Project-only: `<project-root>/.agents/plugins/nanovec-pack`
-
-Reload Antigravity and enable **NanoVec Pack** under **Customizations > Installed**. See [plugin/README.md](./plugin/README.md) for details.
-
 ## 日本語サマリー
 
-- 強いモデルが NanoVec で対象を特定して書いた `plan.json` から、ローカル実ファイルの指定行をプログラムで正確に切り出し、`PACK.md` と `manifest.json` を生成するゼロ依存 CLI です。
-- パス脱出・シンボリックリンク脱出・秘密ファイル（`.env`、鍵、認証情報）・秘密らしき本文・予算超過をエラーで安全に停止します。
-- `pack-expand`（最大 2 回）で `NEED_CONTEXT` に対応し、`pack-verify` で編集が `allowed_edit_files` 内に収まっているかを判定します。
-- 詳しい仕組みと導入手順は [Qiita の解説記事](https://qiita.com/NanoVec/items/1e538db737a849515c13) を参照してください。
+- `npx -y nanovec-pack@latest install` の 1 コマンドで Antigravity 用プラグイン一式を自動配置できます（`git clone` や手動コピー不要）。
+- 強いモデルが NanoVec で対象を特定して書いた `plan.json` から、ローカル実ファイルの指定行を 1-based 行番号付きで正確に切り出し、`PACK.md` と `manifest.json` を生成するゼロ依存 CLI です。
+- パス脱出・シンボリックリンク脱出・秘密ファイル（`.env`、鍵、認証情報）・秘密らしき本文・予算超過をエラーで安全に停止し、`PreToolUse` フック（`hooks.json`）＋ `pack-guard` / `pack-verify` で許可外ファイルの編集を防ぎます。
+- 詳しい仕組みは [Qiita の解説記事](https://qiita.com/NanoVec/items/1e538db737a849515c13) を参照してください。
 
 ## License
 
