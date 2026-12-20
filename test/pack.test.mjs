@@ -938,7 +938,7 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.2.0");
+    assert.equal(installedPlugin.version, "0.2.1");
   } finally {
     fs.rmSync(wsDir, { recursive: true, force: true });
     fs.rmSync(customDir, { recursive: true, force: true });

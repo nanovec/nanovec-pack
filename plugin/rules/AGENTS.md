@@ -67,7 +67,7 @@ You are the planner. You do not edit code in this role.
 5. Run the deterministic pack CLI and return `pack_path` from stdout JSON:
 
    ```bash
-   npx -y nanovec-pack@0.2.0 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.2.1 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    If the command fails, report the error JSON verbatim and stop. Never
@@ -99,7 +99,7 @@ You are the executor. The PACK is your entire world for this task.
 NEED_CONTEXT expansions are allowed at most twice per task using:
 
 ```bash
-npx -y nanovec-pack@0.2.0 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+npx -y nanovec-pack@0.2.1 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
 ```
 
 If a third expansion would be needed, the task was not local enough for
@@ -110,7 +110,7 @@ Pack mode: stop and tell the user to take it back to a planner session.
 Before final review, run:
 
 ```bash
-npx -y nanovec-pack@0.2.0 pack-verify <task_id>
+npx -y nanovec-pack@0.2.1 pack-verify <task_id>
 ```
 
 Judge only from the plan, the `pack-verify` JSON result, the diff, and

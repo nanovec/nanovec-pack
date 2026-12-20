@@ -160,6 +160,7 @@ const EXT_TO_LANG = Object.freeze({
   ".ts": "ts",
   ".tsx": "tsx",
   ".rs": "rust",
+  ".rt": "rattle",
   ".py": "python",
   ".go": "go",
   ".json": "json",

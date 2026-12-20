@@ -5,6 +5,7 @@ Deterministic context pack CLI and Antigravity plugin for **NanoVec Pack mode**.
 A strong planner model locates targets using [NanoVec Code MCP](https://nanovec.dev) and writes a `plan.json`. `nanovec-pack` deterministically extracts exact 1-based line-numbered ranges from local files into `.nanovec/packs/<task_id>/PACK.md` so a lighter executor model (such as Gemini Flash or Gemini Helium) can edit safely without exploring the repository or copying code by hand.
 
 - **Zero dependencies**: Node.js 18+ built-in modules only.
+- **14 programming languages**: Works with `nanovec-mcp@0.9.30` across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
 - **Deterministic**: Same `plan.json` + same file state produces the same `PACK.md` (excluding timestamp).
 - **Fail-safe**: Blocks path traversal, symlink escapes, secret files (`.env`, keys, credentials), secret-like literals, budget overflows, and out-of-scope edits (`PreToolUse` hook + `pack-guard` / `pack-verify`).
 
@@ -23,7 +24,7 @@ npx -y nanovec-pack@latest install --workspace
 Reload Antigravity, open **Customizations > Installed**, and enable **NanoVec Pack**. Then run `/nanovec` (full auto) or `/nanovec-plan` (plan + `PACK.md` only).
 
 - **Windows note**: If PowerShell execution policy blocks `npx`, run the command in Command Prompt (`cmd`) or Git Bash.
-- **Avoiding duplicate MCP servers**: The plugin registers `nanovec-code` (`nanovec-mcp@0.9.29`), matching `nanovec-mcp setup`. If you already added `nanovec-code` manually in `.mcp.json`, you can rely on the plugin's bundled entry or keep a single definition.
+- **Avoiding duplicate MCP servers**: The plugin registers `nanovec-code` (`nanovec-mcp@0.9.30`), matching `nanovec-mcp setup`. If you already added `nanovec-code` manually in `.mcp.json`, you can rely on the plugin's bundled entry or keep a single definition.
 
 See [plugin/README.md](./plugin/README.md) for plugin internals.
 
