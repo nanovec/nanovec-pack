@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { PackError, runInstallPlugin } from "../src/pack.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
@@ -938,9 +939,116 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.2.1");
+    assert.equal(installedPlugin.version, "0.2.2");
   } finally {
     fs.rmSync(wsDir, { recursive: true, force: true });
     fs.rmSync(customDir, { recursive: true, force: true });
+  }
+});
+
+test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM時のフォールバックとinstall_locked変換が機能する", () => {
+  const baseDir = makeTempDir("code-pack-install-overwrite-");
+  const destDir = path.join(baseDir, "nanovec-pack");
+  const origMkdirSync = fs.mkdirSync;
+  const origRmSync = fs.rmSync;
+  const origCpSync = fs.cpSync;
+
+  try {
+    // 1. 既存 destDir がある状態での通常再インストール成功
+    writeFile(destDir, "plugin.json", JSON.stringify({ version: "0.0.1" }));
+    const reinstall = runInstallPlugin({ targetDir: destDir });
+    assert.equal(reinstall.ok, true);
+    assert.equal(reinstall.scope, "custom");
+    assert.equal(reinstall.installed_to, destDir);
+    assert.equal(reinstall.overwritten_in_place, undefined);
+    const updatedPlugin = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
+    assert.equal(updatedPlugin.version, "0.2.2");
+
+    // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
+    for (const code of ["EBUSY", "EPERM"]) {
+      writeFile(destDir, "plugin.json", JSON.stringify({ version: "0.0.0" }));
+      fs.rmSync = () => {
+        const err = new Error(`mock ${code} on rmSync`);
+        err.code = code;
+        throw err;
+      };
+      fs.cpSync = origCpSync;
+
+      const fallbackRes = runInstallPlugin({ targetDir: destDir });
+      assert.equal(fallbackRes.ok, true);
+      assert.equal(fallbackRes.overwritten_in_place, true);
+      const afterFallback = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
+      assert.equal(afterFallback.version, "0.2.2");
+    }
+
+    // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内
+    for (const code of ["EBUSY", "EPERM"]) {
+      fs.rmSync = () => {
+        const err = new Error(`mock ${code} on rmSync`);
+        err.code = code;
+        throw err;
+      };
+      fs.cpSync = () => {
+        const err = new Error(`mock ${code} on cpSync`);
+        err.code = code;
+        throw err;
+      };
+
+      assert.throws(
+        () => runInstallPlugin({ targetDir: destDir }),
+        (err) => {
+          assert.ok(err instanceof PackError);
+          assert.equal(err.code, "install_locked");
+          assert.equal(err.exitCode, 1);
+          assert.match(err.message, new RegExp(code));
+          assert.match(err.message, /Antigravity を終了してから再実行してください/);
+          assert.match(err.message, /--workspace/);
+          return true;
+        }
+      );
+    }
+
+    // 4. mkdirSync が EPERM で失敗した場合も install_locked に変換
+    fs.rmSync = origRmSync;
+    fs.cpSync = origCpSync;
+    fs.mkdirSync = () => {
+      const err = new Error("mock EPERM on mkdirSync");
+      err.code = "EPERM";
+      throw err;
+    };
+    assert.throws(
+      () => runInstallPlugin({ targetDir: destDir }),
+      (err) => {
+        assert.ok(err instanceof PackError);
+        assert.equal(err.code, "install_locked");
+        assert.equal(err.exitCode, 1);
+        assert.match(err.message, /EPERM/);
+        return true;
+      }
+    );
+
+    // 5. その他の fs 例外は install_error に包んで原因コードを保持
+    fs.mkdirSync = origMkdirSync;
+    fs.cpSync = () => {
+      const err = new Error("no space left on device");
+      err.code = "ENOSPC";
+      throw err;
+    };
+    assert.throws(
+      () => runInstallPlugin({ targetDir: destDir }),
+      (err) => {
+        assert.ok(err instanceof PackError);
+        assert.equal(err.code, "install_error");
+        assert.equal(err.exitCode, 1);
+        assert.match(err.message, /ENOSPC/);
+        assert.match(err.message, /no space left on device/);
+        return true;
+      }
+    );
+  } finally {
+    fs.mkdirSync = origMkdirSync;
+    fs.rmSync = origRmSync;
+    fs.cpSync = origCpSync;
+    fs.rmSync(baseDir, { recursive: true, force: true });
   }
 });

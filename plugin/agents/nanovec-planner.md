@@ -21,7 +21,7 @@ direct handling instead of forcing a pack.
 Otherwise, write `.nanovec/packs/<task_id>/plan.json`, run:
 
 ```bash
-npx -y nanovec-pack@0.2.1 pack .nanovec/packs/<task_id>/plan.json
+npx -y nanovec-pack@0.2.2 pack .nanovec/packs/<task_id>/plan.json
 ```
 
 and return the `pack_path` from the stdout JSON. If the command fails,

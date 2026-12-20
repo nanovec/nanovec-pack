@@ -11,7 +11,7 @@ delegate it in this order and report the result.
 1. Delegate planning to the `nanovec-planner` subagent with the
    user's task. It uses NanoVec only, writes
    `.nanovec/packs/<task_id>/plan.json`, runs
-   `npx -y nanovec-pack@0.2.1 pack .nanovec/packs/<task_id>/plan.json`,
+   `npx -y nanovec-pack@0.2.2 pack .nanovec/packs/<task_id>/plan.json`,
    and returns the plan JSON and `pack_path` from stdout JSON. If the
    pack command fails, report the error JSON verbatim and stop without
    transcribing a PACK manually.
@@ -26,7 +26,7 @@ delegate it in this order and report the result.
    expand the PACK with:
 
    ```bash
-   npx -y nanovec-pack@0.2.1 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+   npx -y nanovec-pack@0.2.2 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
    ```
 
    Re-delegate to the executor with the updated PACK. At most two
@@ -35,7 +35,7 @@ delegate it in this order and report the result.
 5. After editing completes and before delegating to the verifier, run:
 
    ```bash
-   npx -y nanovec-pack@0.2.1 pack-verify <task_id>
+   npx -y nanovec-pack@0.2.2 pack-verify <task_id>
    ```
 
    Include the resulting JSON in the verification inputs. If `ok` is

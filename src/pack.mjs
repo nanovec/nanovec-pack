@@ -1347,9 +1347,46 @@ export function runInstallPlugin({ workspace = false, rootDir = process.cwd(), t
     throw new UsageError("Target directory cannot be the bundled plugin source directory.");
   }
 
-  fs.mkdirSync(path.dirname(destDir), { recursive: true });
-  fs.rmSync(destDir, { recursive: true, force: true });
-  fs.cpSync(pluginSrcDir, destDir, { recursive: true });
+  const INSTALL_RM_FALLBACK_CODES = new Set(["EBUSY", "EPERM", "ENOTEMPTY", "EACCES"]);
+  const INSTALL_LOCK_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
+  const throwInstallFsError = (err) => {
+    const code = err?.code;
+    if (INSTALL_LOCK_CODES.has(code)) {
+      throw new PackError(
+        "install_locked",
+        1,
+        `Plugin directory is locked (${code}) at "${destDir}". Antigravity を終了してから再実行してください（または --workspace を使用）。`
+      );
+    }
+    throw new PackError(
+      "install_error",
+      1,
+      `Failed to install plugin (${code ?? "FS_ERROR"}): ${err?.message ?? String(err)}`
+    );
+  };
+
+  let overwrittenInPlace = false;
+  try {
+    fs.mkdirSync(path.dirname(destDir), { recursive: true });
+  } catch (err) {
+    throwInstallFsError(err);
+  }
+
+  try {
+    fs.rmSync(destDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  } catch (err) {
+    if (INSTALL_RM_FALLBACK_CODES.has(err?.code)) {
+      overwrittenInPlace = true;
+    } else {
+      throwInstallFsError(err);
+    }
+  }
+
+  try {
+    fs.cpSync(pluginSrcDir, destDir, { recursive: true, force: true });
+  } catch (err) {
+    throwInstallFsError(err);
+  }
 
   if (process.platform !== "win32") {
     const hookPath = path.join(destDir, "scripts", "pack-guard-hook.mjs");
@@ -1366,6 +1403,7 @@ export function runInstallPlugin({ workspace = false, rootDir = process.cwd(), t
     ok: true,
     scope,
     installed_to: destDir,
+    ...(overwrittenInPlace ? { overwritten_in_place: true } : {}),
     next_steps: [
       "Reload Antigravity, open Customizations > Installed, and enable NanoVec Pack.",
       "Run /nanovec (full auto) or /nanovec-plan (plan + PACK.md only).",
