@@ -7,6 +7,7 @@ A strong planner model locates targets using [NanoVec Code MCP](https://nanovec.
 - **Zero dependencies**: Node.js 18+ built-in modules only.
 - **14 programming languages**: Works with `nanovec-mcp@0.9.30` across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
 - **Deterministic**: Same `plan.json` + same file state produces the same `PACK.md` (excluding timestamp).
+- **Sequential loop mode (v0.3.0)**: Decomposes large multi-file tasks into dependency-ordered subtasks mixing `pack` (lighter model) and `direct` (stronger model) execution, with Just-In-Time `plan.json` generation and `baseline.json` snapshot diffing in `pack-verify`.
 - **Fail-safe**: Blocks path traversal, symlink escapes, secret files (`.env`, keys, credentials), secret-like literals, budget overflows, and out-of-scope edits (`PreToolUse` hook + `pack-guard` / `pack-verify`).
 
 ## Quick Install (Antigravity Plugin — 1 Command)
@@ -34,7 +35,7 @@ See [plugin/README.md](./plugin/README.md) for plugin internals.
 # 0. Install the Antigravity plugin (global or --workspace)
 npx -y nanovec-pack@latest install [--workspace] [--root <dir>]
 
-# 1. Generate PACK.md, manifest.json, and .nanovec/active-pack.json from plan.json
+# 1. Generate PACK.md, manifest.json, baseline.json, and .nanovec/active-pack.json from plan.json
 npx -y nanovec-pack@latest pack .nanovec/packs/<task_id>/plan.json [--root <dir>]
 
 # 2. Expand an existing PACK on NEED_CONTEXT (up to 2 times per task)
@@ -44,7 +45,7 @@ npx -y nanovec-pack@latest pack-expand <task_id> \
 # 3. Pre-edit guard check against allowed_edit_files
 npx -y nanovec-pack@latest pack-guard <task_id> --file <target_path> [--root <dir>] [--strict]
 
-# 4. Verify git changes stay within allowed_edit_files (.nanovec/ ignored; clears active-pack.json on pass)
+# 4. Verify files changed since baseline.json stay within allowed_edit_files (.nanovec/ ignored; clears active-pack.json on pass)
 npx -y nanovec-pack@latest pack-verify <task_id> [--root <dir>]
 
 # 5. Manually clear .nanovec/active-pack.json to exit Pack guard mode

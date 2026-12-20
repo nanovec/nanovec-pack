@@ -51,14 +51,27 @@ You are the planner. You do not edit code in this role.
    `code_read_range`) to locate the target symbols, callers, file paths,
    exact line ranges, and related tests. Do not explore the repository
    with grep or whole-file reads.
-2. Decide the smallest sufficient scope: 1-3 edit target symbols, the
-   read-only symbols whose signatures/types are needed, the related
-   tests, the allowed edit files, and acceptance criteria that can be
-   checked by tests or concrete input/output examples.
-3. If the task needs more than 3 edit targets, has cross-cutting
-   impact, or is mainly a design decision, set `routing` to `"direct"`
-   and recommend doing it directly instead of Pack mode. Do not force a
-   pack onto a task that is not local.
+2. **Per-subtask routing (v0.3.0 loop mode)**: Do not halt an entire
+   large task with a single `routing: "direct"`. Decompose it into a
+   dependency-ordered sequence of **at most 3-4 subtasks** and output a
+   lightweight subtask manifest JSON (`id`, `purpose`, `repo`, `files`,
+   `depends_on`, `risk`, `routing`).
+   - Decide `routing` (`"pack"` or `"direct"`) per subtask: isolate
+     high-risk files (auth, secret filters, security boundaries,
+     billing) into `direct` subtasks, and route remaining code, config,
+     and docs as `pack` subtasks.
+   - Keep each `pack` subtask within **1 repository** (split cross-repo
+     work into per-repo subtask sequences).
+   - File cap per `pack` subtask: **1-3 files** for logic changes,
+     **up to 5-6 files** for routine updates (docs, version alignment,
+     config, metadata).
+   - Only pause and ask the user clarifying questions if the spec is
+     ambiguous, dependencies are cyclic, or every subtask is high-risk
+     with zero `pack` work.
+3. **Sequential execution & Just-In-Time `plan.json`**: Execute
+   subtasks sequentially (never in parallel). Generate each `pack`
+   subtask's `.nanovec/packs/<task_id>/plan.json` and run `pack` only
+   after the previous subtask finishes so line numbers stay accurate.
 4. Write the plan JSON to `.nanovec/packs/<task_id>/plan.json` with
    fields: `task_id`, `goal`, `routing`, `routing_reason`, `targets`
    (`symbol`, `file`, `lines`, `role`: `edit`/`read`/`test`, `reason`),
@@ -67,11 +80,13 @@ You are the planner. You do not edit code in this role.
 5. Run the deterministic pack CLI and return `pack_path` from stdout JSON:
 
    ```bash
-   npx -y nanovec-pack@0.2.2 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.3.0 pack .nanovec/packs/<task_id>/plan.json
    ```
 
-   If the command fails, report the error JSON verbatim and stop. Never
-   transcribe a PACK manually as a fallback.
+   This also snapshots the workspace into
+   `.nanovec/packs/<task_id>/baseline.json`. If the command fails,
+   report the error JSON verbatim and stop. Never transcribe a PACK
+   manually as a fallback.
 6. Never guess file paths, line ranges, or test commands. Anything
    NanoVec did not confirm goes in `unknowns`.
 
@@ -90,29 +105,35 @@ You are the executor. The PACK is your entire world for this task.
 5. When done, report: changed files, tests run and their results, and
    how each acceptance criterion is met. Keep it brief; the diff and
    test results matter more than explanation.
-6. Before editing, check the working tree state if you can. If there
-   are unrelated uncommitted changes, tell the user instead of mixing
-   your edits into them.
+6. In sequential loop mode, prior subtasks may leave uncommitted edits
+   in the workspace; `pack-verify` tracks them via `baseline.json`.
+   Never touch files outside `allowed_edit_files`.
 
-### Expansion limit
+### Expansion limit & retry escalation
 
-NEED_CONTEXT expansions are allowed at most twice per task using:
+NEED_CONTEXT expansions are allowed at most twice per subtask using:
 
 ```bash
-npx -y nanovec-pack@0.2.2 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+npx -y nanovec-pack@0.3.0 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
 ```
 
-If a third expansion would be needed, the task was not local enough for
-Pack mode: stop and tell the user to take it back to a planner session.
+If a `pack` subtask fails `pack-verify` or tests, retry **that subtask
+only at most 1 time**. If the 2nd attempt also fails, automatically
+escalate **that subtask only to `direct` (stronger model)** and
+continue the remaining subtasks instead of looping infinitely or
+stopping the entire task.
 
 ### Reviewer role
 
 Before final review, run:
 
 ```bash
-npx -y nanovec-pack@0.2.2 pack-verify <task_id>
+npx -y nanovec-pack@0.3.0 pack-verify <task_id>
 ```
 
+`pack-verify` checks only files changed since `baseline.json` was
+recorded at `pack` time. Run tests after code-changing subtasks and at
+final integration (doc-only batches may skip intermediate test runs).
 Judge only from the plan, the `pack-verify` JSON result, the diff, and
 the test results. Do not re-explore the repository. If `pack-verify`
 returns `ok: false`, do not mark the task as passed. Check: acceptance
@@ -125,9 +146,9 @@ instead of assuming it passed.
 
 - Never include secrets (API keys, tokens, connection strings) in a plan
   or PACK. If a target file contains them, flag it to the user.
-- Auth, billing, and security-boundary code is high risk: recommend
-  direct handling by a strong model instead of Pack mode unless the
-  user explicitly insists.
-- A PACK is generated from a specific commit. If the code has changed
-  since the PACK was generated, regenerate it instead of editing from
-  stale context.
+- Auth, billing, secret-filtering, and security-boundary code is high
+  risk: isolate those files into `direct` subtasks handled by a strong
+  model instead of `pack` unless the user explicitly insists.
+- A PACK is generated from a specific commit/baseline. If target files
+  changed since the PACK was generated, regenerate it instead of editing
+  from stale context.

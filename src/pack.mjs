@@ -616,6 +616,111 @@ function getGitInfo(rootDir) {
   }
 }
 
+function hashWorkspaceEntry(realRoot, posixPath) {
+  const absPath = path.join(realRoot, posixPath);
+  let stat;
+  try {
+    stat = fs.lstatSync(absPath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return { exists: false, kind: null, sha256: null };
+    }
+    throw err;
+  }
+
+  if (stat.isSymbolicLink()) {
+    const linkTarget = fs.readlinkSync(absPath);
+    return {
+      exists: true,
+      kind: "symlink",
+      sha256: crypto.createHash("sha256").update(`symlink:${linkTarget}`, "utf8").digest("hex"),
+    };
+  }
+
+  if (stat.isFile()) {
+    const buf = fs.readFileSync(absPath);
+    return {
+      exists: true,
+      kind: "file",
+      sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+    };
+  }
+
+  return {
+    exists: true,
+    kind: stat.isDirectory() ? "dir" : "other",
+    sha256: null,
+  };
+}
+
+function listGitDirtyFiles(realRoot) {
+  const diffOutput = execFileSync(
+    "git",
+    ["-c", "core.quotepath=false", "diff", "--name-only", "HEAD"],
+    {
+      cwd: realRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }
+  );
+  const untrackedOutput = execFileSync(
+    "git",
+    ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"],
+    {
+      cwd: realRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }
+  );
+
+  const dirtySet = new Set();
+  for (const raw of `${diffOutput}\n${untrackedOutput}`.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const posixPath = trimmed.replace(/\\/g, "/");
+    if (posixPath === ".nanovec" || posixPath.startsWith(".nanovec/")) continue;
+    dirtySet.add(posixPath);
+  }
+  return Array.from(dirtySet).sort();
+}
+
+function captureBaselineSnapshot(realRoot, taskId, capturedAt, gitHead) {
+  let dirtyFiles;
+  try {
+    dirtyFiles = listGitDirtyFiles(realRoot);
+  } catch {
+    return {
+      version: 1,
+      task_id: taskId,
+      captured_at: capturedAt,
+      git_head: gitHead,
+      available: false,
+      files: {},
+    };
+  }
+
+  const files = {};
+  for (const posixPath of dirtyFiles) {
+    files[posixPath] = hashWorkspaceEntry(realRoot, posixPath);
+  }
+
+  return {
+    version: 1,
+    task_id: taskId,
+    captured_at: capturedAt,
+    git_head: gitHead,
+    available: true,
+    files,
+  };
+}
+
+function isBaselineEntryUnchanged(baselineEntry, currentEntry) {
+  if (!baselineEntry || !currentEntry) return false;
+  if (Boolean(baselineEntry.exists) !== Boolean(currentEntry.exists)) return false;
+  if ((baselineEntry.kind ?? null) !== (currentEntry.kind ?? null)) return false;
+  return (baselineEntry.sha256 ?? null) === (currentEntry.sha256 ?? null);
+}
+
 function renderPackMarkdown({
   plan,
   packVersion,
@@ -768,6 +873,7 @@ function buildPackArtifacts({
   packVersion,
   expansions,
   allowDropRead,
+  writeBaseline = false,
   generatedAt = new Date().toISOString(),
 }) {
   let realRoot;
@@ -954,6 +1060,18 @@ function buildPackArtifacts({
   if (rawPlanText !== undefined) {
     atomicWriteFile(path.join(packAbsDir, "plan.json"), rawPlanText);
   }
+  if (writeBaseline) {
+    const baseline = captureBaselineSnapshot(
+      realRoot,
+      normalizedPlan.task_id,
+      generatedAt,
+      gitInfo.git_head
+    );
+    atomicWriteFile(
+      path.join(packAbsDir, "baseline.json"),
+      `${JSON.stringify(baseline, null, 2)}\n`
+    );
+  }
   atomicWriteFile(
     path.join(realRoot, ".nanovec", "active-pack.json"),
     `${JSON.stringify({ task_id: normalizedPlan.task_id, updated_at: generatedAt }, null, 2)}\n`
@@ -999,6 +1117,7 @@ export function runPack({ planPath, rootDir = process.cwd(), generatedAt } = {})
     packVersion: 1,
     expansions: [],
     allowDropRead: true,
+    writeBaseline: true,
     generatedAt,
   });
 }
@@ -1161,36 +1280,50 @@ export function runPackVerify({ taskId, rootDir = process.cwd() } = {}) {
     allowedList.map((p) => normalizeAndValidateRelPath(p, realRoot, { mustExist: false }).relPath)
   );
 
-  let diffOutput;
-  let untrackedOutput;
+  let currentDirtyFiles;
   try {
-    diffOutput = execFileSync("git", ["-c", "core.quotepath=false", "diff", "--name-only", "HEAD"], {
-      cwd: realRoot,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    untrackedOutput = execFileSync(
-      "git",
-      ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"],
-      {
-        cwd: realRoot,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      }
-    );
-  } catch (err) {
+    currentDirtyFiles = listGitDirtyFiles(realRoot);
+  } catch {
     throw new PlanValidationError(
       `Failed to inspect git status in "${rootDir}". Ensure it is a git repository with at least one commit.`
     );
   }
 
+  const baselineAbsPath = path.join(realRoot, ".nanovec", "packs", validTaskId, "baseline.json");
+  let baseline = null;
+  if (fs.existsSync(baselineAbsPath)) {
+    try {
+      baseline = JSON.parse(fs.readFileSync(baselineAbsPath, "utf8"));
+    } catch (err) {
+      throw new PlanValidationError(`Failed to read baseline.json: ${err.message}`);
+    }
+  }
+
   const changedSet = new Set();
-  for (const raw of `${diffOutput}\n${untrackedOutput}`.split(/\r?\n/)) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const posixPath = trimmed.replace(/\\/g, "/");
-    if (posixPath === ".nanovec" || posixPath.startsWith(".nanovec/")) continue;
-    changedSet.add(posixPath);
+  if (baseline && baseline.available === true && baseline.files && typeof baseline.files === "object") {
+    const baselineFiles = baseline.files;
+    const currentDirtySet = new Set(currentDirtyFiles);
+
+    for (const posixPath of currentDirtyFiles) {
+      if (!Object.prototype.hasOwnProperty.call(baselineFiles, posixPath)) {
+        changedSet.add(posixPath);
+      } else {
+        const currentEntry = hashWorkspaceEntry(realRoot, posixPath);
+        if (!isBaselineEntryUnchanged(baselineFiles[posixPath], currentEntry)) {
+          changedSet.add(posixPath);
+        }
+      }
+    }
+
+    for (const posixPath of Object.keys(baselineFiles)) {
+      if (!currentDirtySet.has(posixPath)) {
+        changedSet.add(posixPath);
+      }
+    }
+  } else {
+    for (const posixPath of currentDirtyFiles) {
+      changedSet.add(posixPath);
+    }
   }
 
   const changed = Array.from(changedSet).sort();

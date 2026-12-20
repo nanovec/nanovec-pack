@@ -939,7 +939,7 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.2.2");
+    assert.equal(installedPlugin.version, "0.3.0");
   } finally {
     fs.rmSync(wsDir, { recursive: true, force: true });
     fs.rmSync(customDir, { recursive: true, force: true });
@@ -962,7 +962,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     assert.equal(reinstall.installed_to, destDir);
     assert.equal(reinstall.overwritten_in_place, undefined);
     const updatedPlugin = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
-    assert.equal(updatedPlugin.version, "0.2.2");
+    assert.equal(updatedPlugin.version, "0.3.0");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
@@ -978,7 +978,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       assert.equal(fallbackRes.ok, true);
       assert.equal(fallbackRes.overwritten_in_place, true);
       const afterFallback = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
-      assert.equal(afterFallback.version, "0.2.2");
+      assert.equal(afterFallback.version, "0.3.0");
     }
 
     // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内
@@ -1050,5 +1050,111 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     fs.rmSync = origRmSync;
     fs.cpSync = origCpSync;
     fs.rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("17. pack-verify (v0.3.0 連続ループ): baseline.json により前サブタスクの未コミット変更を誤検知せず許可外編集のみ検知する", () => {
+  const dir = createSyntheticRepo();
+  try {
+    writeFile(dir, "src/fileA.mjs", "export function a() {\n  return 1;\n}\n");
+    writeFile(dir, "src/fileB.mjs", "export function b() {\n  return 2;\n}\n");
+    writeFile(dir, "src/fileC.mjs", "export function c() {\n  return 3;\n}\n");
+    initGitRepo(dir);
+
+    // サブタスク1: fileA のみ許可
+    const plan1Path = writeFile(
+      dir,
+      ".nanovec/plan-sub1.json",
+      JSON.stringify(
+        basePlan({
+          task_id: "loop-sub1",
+          targets: [
+            {
+              symbol: "a",
+              file: "src/fileA.mjs",
+              lines: "1-3",
+              role: "edit",
+              reason: "サブタスク1の編集対象",
+            },
+          ],
+          allowed_edit_files: ["src/fileA.mjs"],
+        })
+      )
+    );
+    const pack1Res = runCli(["pack", plan1Path, "--root", dir]);
+    assert.equal(pack1Res.status, 0, pack1Res.stderr);
+
+    const baseline1 = JSON.parse(
+      fs.readFileSync(path.join(dir, ".nanovec/packs/loop-sub1/baseline.json"), "utf8")
+    );
+    assert.equal(baseline1.available, true);
+    assert.deepEqual(baseline1.files, {});
+
+    fs.appendFileSync(path.join(dir, "src/fileA.mjs"), "// sub1 edit\n", "utf8");
+    const verify1Res = runCli(["pack-verify", "loop-sub1", "--root", dir]);
+    assert.equal(verify1Res.status, 0, verify1Res.stderr);
+    const verify1Out = JSON.parse(verify1Res.stdout);
+    assert.equal(verify1Out.ok, true);
+    assert.deepEqual(verify1Out.changed, ["src/fileA.mjs"]);
+    assert.deepEqual(verify1Out.outside, []);
+
+    // サブタスク2: fileA が未コミット変更済みの状態で fileB のみ許可して pack 生成
+    const plan2Path = writeFile(
+      dir,
+      ".nanovec/plan-sub2.json",
+      JSON.stringify(
+        basePlan({
+          task_id: "loop-sub2",
+          targets: [
+            {
+              symbol: "b",
+              file: "src/fileB.mjs",
+              lines: "1-3",
+              role: "edit",
+              reason: "サブタスク2の編集対象",
+            },
+          ],
+          allowed_edit_files: ["src/fileB.mjs"],
+        })
+      )
+    );
+    const pack2Res = runCli(["pack", plan2Path, "--root", dir]);
+    assert.equal(pack2Res.status, 0, pack2Res.stderr);
+
+    const baseline2 = JSON.parse(
+      fs.readFileSync(path.join(dir, ".nanovec/packs/loop-sub2/baseline.json"), "utf8")
+    );
+    assert.equal(baseline2.available, true);
+    assert.ok(baseline2.files["src/fileA.mjs"], "baseline.json should record prior dirty fileA");
+    assert.equal(baseline2.files["src/fileA.mjs"].exists, true);
+    assert.equal(typeof baseline2.files["src/fileA.mjs"].sha256, "string");
+
+    // fileB のみ編集 -> fileA はハッシュ不変のため許可外編集として誤爆しない
+    fs.appendFileSync(path.join(dir, "src/fileB.mjs"), "// sub2 edit\n", "utf8");
+    const verify2OkRes = runCli(["pack-verify", "loop-sub2", "--root", dir]);
+    assert.equal(verify2OkRes.status, 0, verify2OkRes.stderr);
+    const verify2OkOut = JSON.parse(verify2OkRes.stdout);
+    assert.equal(verify2OkOut.ok, true);
+    assert.deepEqual(verify2OkOut.changed, ["src/fileB.mjs"]);
+    assert.deepEqual(verify2OkOut.outside, []);
+
+    // 許可外の fileC を触った場合は正しく pack-verify が失敗する (終了コード6)
+    fs.appendFileSync(path.join(dir, "src/fileC.mjs"), "// unauthorized edit\n", "utf8");
+    const verify2BadRes = runCli(["pack-verify", "loop-sub2", "--root", dir]);
+    assert.equal(verify2BadRes.status, 6);
+    const verify2BadOut = JSON.parse(verify2BadRes.stdout);
+    assert.equal(verify2BadOut.ok, false);
+    assert.deepEqual(verify2BadOut.changed, ["src/fileB.mjs", "src/fileC.mjs"]);
+    assert.deepEqual(verify2BadOut.outside, ["src/fileC.mjs"]);
+
+    // さらにベースライン記録済みの fileA を改変した場合もハッシュ変化を検知して拒否する
+    fs.appendFileSync(path.join(dir, "src/fileA.mjs"), "// tampered in sub2\n", "utf8");
+    const verify2TamperRes = runCli(["pack-verify", "loop-sub2", "--root", dir]);
+    assert.equal(verify2TamperRes.status, 6);
+    const verify2TamperOut = JSON.parse(verify2TamperRes.stdout);
+    assert.equal(verify2TamperOut.ok, false);
+    assert.deepEqual(verify2TamperOut.outside, ["src/fileA.mjs", "src/fileC.mjs"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
