@@ -939,7 +939,7 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.3.1");
+    assert.equal(installedPlugin.version, "0.3.2");
     const installedMcp = JSON.parse(
       fs.readFileSync(path.join(customDest, "mcp_config.json"), "utf8")
     );
@@ -969,7 +969,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     assert.equal(reinstall.installed_to, destDir);
     assert.equal(reinstall.overwritten_in_place, undefined);
     const updatedPlugin = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
-    assert.equal(updatedPlugin.version, "0.3.1");
+    assert.equal(updatedPlugin.version, "0.3.2");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
@@ -985,7 +985,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       assert.equal(fallbackRes.ok, true);
       assert.equal(fallbackRes.overwritten_in_place, true);
       const afterFallback = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
-      assert.equal(afterFallback.version, "0.3.1");
+      assert.equal(afterFallback.version, "0.3.2");
     }
 
     // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内
@@ -1164,4 +1164,51 @@ test("17. pack-verify (v0.3.0 連続ループ): baseline.json により前サブ
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("18. plugin/agents: 各サブエージェントの YAML frontmatter に最小権限 tools と commandExecutionPolicy が定義されている", () => {
+  const agentsDir = path.join(PROJECT_ROOT, "plugin", "agents");
+  const parseFrontmatter = (fileName) => {
+    const raw = fs.readFileSync(path.join(agentsDir, fileName), "utf8");
+    const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    assert.ok(match, `${fileName}: YAML frontmatter is missing`);
+    const body = match[1];
+    const policyMatch = body.match(/^commandExecutionPolicy:\s*(\S+)\s*$/m);
+    const toolsMatch = body.match(/^tools:\r?\n((?:[ \t]+-\s+\S+\r?\n?)+)/m);
+    const tools = toolsMatch
+      ? toolsMatch[1]
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith("-"))
+          .map((line) => line.replace(/^-\s+/, ""))
+      : [];
+    return {
+      tools,
+      commandExecutionPolicy: policyMatch ? policyMatch[1] : null,
+    };
+  };
+
+  const executor = parseFrontmatter("nanovec-executor.md");
+  assert.deepEqual(executor.tools, [
+    "read_file",
+    "edit_file",
+    "write_file",
+    "run_command",
+    "send_message",
+  ]);
+  assert.equal(executor.commandExecutionPolicy, "sandbox");
+
+  const planner = parseFrontmatter("nanovec-planner.md");
+  assert.deepEqual(planner.tools, [
+    "read_file",
+    "write_file",
+    "run_command",
+    "send_message",
+  ]);
+  assert.equal(planner.commandExecutionPolicy, "sandbox");
+  assert.ok(!planner.tools.includes("edit_file"), "planner must not have edit_file");
+
+  const verifier = parseFrontmatter("nanovec-verifier.md");
+  assert.deepEqual(verifier.tools, ["read_file", "send_message"]);
+  assert.equal(verifier.commandExecutionPolicy, null);
 });

@@ -5,6 +5,13 @@ model: flash
 mainAgent: false
 subagent: true
 inheritMcp: false
+tools:
+  - read_file
+  - edit_file
+  - write_file
+  - run_command
+  - send_message
+commandExecutionPolicy: sandbox
 skills:
   - skills/nanovec-edit
 ---

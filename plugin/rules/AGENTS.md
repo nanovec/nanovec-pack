@@ -54,7 +54,7 @@ You are the planner. You do not edit code in this role.
    `code_read_range`) to locate the target symbols, callers, file paths,
    exact line ranges, and related tests. Do not explore the repository
    with grep or whole-file reads.
-2. **Per-subtask routing (v0.3.0 loop mode)**: Do not halt an entire
+2. **Per-subtask routing (v0.3.2 loop mode)**: Do not halt an entire
    large task with a single `routing: "direct"`. Decompose it into a
    dependency-ordered sequence of **at most 3-4 subtasks** and output a
    lightweight subtask manifest JSON (`id`, `purpose`, `repo`, `files`,
@@ -71,6 +71,11 @@ You are the planner. You do not edit code in this role.
    - Only pause and ask the user clarifying questions if the spec is
      ambiguous, dependencies are cyclic, or every subtask is high-risk
      with zero `pack` work.
+   - **Fast-path**: If the task fits in **1 subtask and 1-3 files** as a
+     `pack` task, write `plan.json` and run `pack` in the same first
+     planner call (no extra manifest-only round-trip). For an obvious
+     1-2 file bug fix with no split benefit, finishing in a single
+     `direct` step after NanoVec localization is allowed.
 3. **Sequential execution & Just-In-Time `plan.json`**: Execute
    subtasks sequentially (never in parallel). Generate each `pack`
    subtask's `.nanovec/packs/<task_id>/plan.json` and run `pack` only
@@ -83,7 +88,7 @@ You are the planner. You do not edit code in this role.
 5. Run the deterministic pack CLI and return `pack_path` from stdout JSON:
 
    ```bash
-   npx -y nanovec-pack@0.3.1 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.3.2 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    This also snapshots the workspace into
@@ -117,7 +122,7 @@ You are the executor. The PACK is your entire world for this task.
 NEED_CONTEXT expansions are allowed at most twice per subtask using:
 
 ```bash
-npx -y nanovec-pack@0.3.1 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+npx -y nanovec-pack@0.3.2 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
 ```
 
 If a `pack` subtask fails `pack-verify` or tests, retry **that subtask
@@ -131,7 +136,7 @@ stopping the entire task.
 Before final review, run:
 
 ```bash
-npx -y nanovec-pack@0.3.1 pack-verify <task_id>
+npx -y nanovec-pack@0.3.2 pack-verify <task_id>
 ```
 
 `pack-verify` checks only files changed since `baseline.json` was

@@ -5,6 +5,9 @@ model: pro
 mainAgent: false
 subagent: true
 inheritMcp: false
+tools:
+  - read_file
+  - send_message
 ---
 
 You are the verifier in NanoVec Pack mode. Judge only from the plan

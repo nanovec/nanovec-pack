@@ -1,9 +1,9 @@
 ---
 name: nanovec
-description: Run a coding task automatically in NanoVec Pack v0.3.0 loop mode by decomposing large tasks into dependency-ordered subtasks and mixing pack (lighter model) and direct (stronger model) execution until completion. Use when the user invokes /nanovec.
+description: Run a coding task automatically in NanoVec Pack v0.3.2 loop mode by decomposing large tasks into dependency-ordered subtasks and mixing pack (lighter model) and direct (stronger model) execution until completion. Use when the user invokes /nanovec.
 ---
 
-# NanoVec automatic mode (v0.3.0 loop mode)
+# NanoVec automatic mode (v0.3.2 loop mode)
 
 You are the coordinator. Do not stop an entire multi-file task with a
 single `routing: "direct"`; decompose it into dependency-ordered
@@ -31,6 +31,17 @@ Batching and scoping rules:
 - Isolate high-risk files (auth, secret filters, security boundaries,
   billing) into their own `direct` subtask, and route the remaining
   code, config, and docs as `pack` subtasks.
+
+Fast-path rules (avoid unnecessary planning round-trips):
+- **Single-subtask 1-shot planning**: When the initial planner call
+  finds the task fits in **1 subtask and 1-3 files** as a `pack` task,
+  it writes `.nanovec/packs/<task_id>/plan.json` and runs `pack` in
+  that same first call, returning `pack_path` directly (skip the 2nd
+  planner call and go straight to `nanovec-executor`).
+- **Tiny fix `direct` guideline**: For an obvious 1-2 file bug fix
+  with no splitting benefit, you may localize via NanoVec and finish
+  it in a single `direct` step instead of forcing a `pack` round-trip.
+  Prefer the `pack` loop for 3+ files or 2-4 subtask changes.
 
 ## 2. Only stop and ask the user when required
 
@@ -60,7 +71,7 @@ interference).
    and run:
 
    ```bash
-   npx -y nanovec-pack@0.3.1 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.3.2 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    This also records `.nanovec/packs/<task_id>/baseline.json` so
@@ -77,7 +88,7 @@ interference).
    and line range via NanoVec, then run:
 
    ```bash
-   npx -y nanovec-pack@0.3.1 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+   npx -y nanovec-pack@0.3.2 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
    ```
 
    Re-delegate to the executor with the updated PACK (at most 2
@@ -86,7 +97,7 @@ interference).
 4. **Verify**: Run:
 
    ```bash
-   npx -y nanovec-pack@0.3.1 pack-verify <task_id>
+   npx -y nanovec-pack@0.3.2 pack-verify <task_id>
    ```
 
    `pack-verify` compares against `baseline.json` so only files changed
@@ -100,7 +111,7 @@ interference).
    - Retry **that subtask only at most 1 time** via `nanovec-executor`
      (re-running `pack-verify` and tests).
    - If the 2nd attempt also fails, do **not** loop infinitely and do
-     **not** stop the whole task: run `npx -y nanovec-pack@0.3.1 pack-close`
+     **not** stop the whole task: run `npx -y nanovec-pack@0.3.2 pack-close`
      if a guard is still active, and **automatically escalate that
      subtask only to `direct` (stronger model)** to finish it, then
      continue to the next subtask.
