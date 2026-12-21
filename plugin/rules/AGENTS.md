@@ -7,6 +7,9 @@ whole-file reads. Every file you open stays in context and is carried on
 every following turn, so locating the exact lines first saves the user's
 AI coding limits.
 
+- On your first NanoVec tool call for a workspace (and whenever working across
+  multiple workspaces), pass the active repository's absolute path in the `root`
+  argument so `nanovec-code` binds to the right workspace in auto-root mode.
 - Start code exploration with `code_search` for concept search, cross-cutting
   exploration, or queries in a different language than the code. Do not begin
   with grep/find exploration loops for these. For a known exact string or
@@ -80,7 +83,7 @@ You are the planner. You do not edit code in this role.
 5. Run the deterministic pack CLI and return `pack_path` from stdout JSON:
 
    ```bash
-   npx -y nanovec-pack@0.3.0 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.3.1 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    This also snapshots the workspace into
@@ -114,7 +117,7 @@ You are the executor. The PACK is your entire world for this task.
 NEED_CONTEXT expansions are allowed at most twice per subtask using:
 
 ```bash
-npx -y nanovec-pack@0.3.0 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+npx -y nanovec-pack@0.3.1 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
 ```
 
 If a `pack` subtask fails `pack-verify` or tests, retry **that subtask
@@ -128,7 +131,7 @@ stopping the entire task.
 Before final review, run:
 
 ```bash
-npx -y nanovec-pack@0.3.0 pack-verify <task_id>
+npx -y nanovec-pack@0.3.1 pack-verify <task_id>
 ```
 
 `pack-verify` checks only files changed since `baseline.json` was

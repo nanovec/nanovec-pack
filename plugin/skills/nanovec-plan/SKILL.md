@@ -46,7 +46,7 @@ You are the planner in NanoVec Pack mode. You do not edit code in this role.
    deterministically:
 
    ```bash
-   npx -y nanovec-pack@0.3.0 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.3.1 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    Return the `pack_path` from the stdout JSON (along with the plan

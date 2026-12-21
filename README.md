@@ -25,7 +25,7 @@ npx -y nanovec-pack@latest install --workspace
 Reload Antigravity, open **Customizations > Installed**, and enable **NanoVec Pack**. Then run `/nanovec` (full auto) or `/nanovec-plan` (plan + `PACK.md` only).
 
 - **Windows note**: If PowerShell execution policy blocks `npx`, run the command in Command Prompt (`cmd`) or Git Bash.
-- **Avoiding duplicate MCP servers**: The plugin registers `nanovec-code` (`nanovec-mcp@0.9.30`), matching `nanovec-mcp setup`. If you already added `nanovec-code` manually in `.mcp.json`, you can rely on the plugin's bundled entry or keep a single definition.
+- **Avoiding duplicate MCP servers**: The plugin bundles `nanovec-code` (`nanovec-mcp@0.9.30` in auto-root mode). Because Antigravity namespaces MCP servers per plugin, disable the standalone `nanovec` plugin (or avoid duplicating `nanovec-code` in `.mcp.json`) when using **NanoVec Pack**.
 
 See [plugin/README.md](./plugin/README.md) for plugin internals.
 

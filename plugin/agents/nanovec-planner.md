@@ -38,7 +38,7 @@ and never transcribe code bodies manually.
    `.nanovec/packs/<task_id>/plan.json`, and run:
 
    ```bash
-   npx -y nanovec-pack@0.3.0 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.3.1 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    Return the `pack_path` from the stdout JSON. If the command fails,

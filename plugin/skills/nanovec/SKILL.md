@@ -60,7 +60,7 @@ interference).
    and run:
 
    ```bash
-   npx -y nanovec-pack@0.3.0 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.3.1 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    This also records `.nanovec/packs/<task_id>/baseline.json` so
@@ -77,7 +77,7 @@ interference).
    and line range via NanoVec, then run:
 
    ```bash
-   npx -y nanovec-pack@0.3.0 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+   npx -y nanovec-pack@0.3.1 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
    ```
 
    Re-delegate to the executor with the updated PACK (at most 2
@@ -86,7 +86,7 @@ interference).
 4. **Verify**: Run:
 
    ```bash
-   npx -y nanovec-pack@0.3.0 pack-verify <task_id>
+   npx -y nanovec-pack@0.3.1 pack-verify <task_id>
    ```
 
    `pack-verify` compares against `baseline.json` so only files changed
@@ -100,7 +100,7 @@ interference).
    - Retry **that subtask only at most 1 time** via `nanovec-executor`
      (re-running `pack-verify` and tests).
    - If the 2nd attempt also fails, do **not** loop infinitely and do
-     **not** stop the whole task: run `npx -y nanovec-pack@0.3.0 pack-close`
+     **not** stop the whole task: run `npx -y nanovec-pack@0.3.1 pack-close`
      if a guard is still active, and **automatically escalate that
      subtask only to `direct` (stronger model)** to finish it, then
      continue to the next subtask.
