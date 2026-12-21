@@ -939,7 +939,7 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.3.2");
+    assert.equal(installedPlugin.version, "0.4.0");
     const installedMcp = JSON.parse(
       fs.readFileSync(path.join(customDest, "mcp_config.json"), "utf8")
     );
@@ -969,7 +969,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     assert.equal(reinstall.installed_to, destDir);
     assert.equal(reinstall.overwritten_in_place, undefined);
     const updatedPlugin = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
-    assert.equal(updatedPlugin.version, "0.3.2");
+    assert.equal(updatedPlugin.version, "0.4.0");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
@@ -985,7 +985,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       assert.equal(fallbackRes.ok, true);
       assert.equal(fallbackRes.overwritten_in_place, true);
       const afterFallback = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
-      assert.equal(afterFallback.version, "0.3.2");
+      assert.equal(afterFallback.version, "0.4.0");
     }
 
     // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内

@@ -1,6 +1,6 @@
 ---
 name: nanovec-verifier
-description: Verifies a NanoVec PACK edit from the plan, pack-verify JSON, diff, and test results only. Delegate final checking in NanoVec Pack automatic mode to this agent.
+description: Optional read-only verifier subagent (for 7+ file tasks or failure diagnosis only). In NanoVec Pack v0.4.0 Lean 1-Hop mode, deterministic pack-verify + executor test results replace this step by default.
 model: pro
 mainAgent: false
 subagent: true

@@ -34,61 +34,45 @@ AI coding limits.
   then fall back to grep. Mention it once per session, not on every call, and
   do not retry the same call repeatedly.
 
-## Pack mode: plan in one session, edit in another
+## Pack mode (v0.4.0 Lean 1-Hop): parent Pro plans, Flash executes, CLI verifies
 
-Pack mode splits a task across two separate sessions so a strong model
-only plans and a lighter model only edits, and neither carries the whole
-repository in context. Enter Pack mode when the user asks for it
-(e.g. "NanoVec Pack mode", "plan this with NanoVec first") or when the
-user hands you a PACK file (`.nanovec/packs/<task_id>/PACK.md` or similar).
+Use a **Lean 1-Hop** workflow to avoid triple-Pro overhead:
+`parent (Pro) -> nanovec-executor (Flash) -> pack-verify (CLI, 0 LLM turns)`.
 
-Do not switch models inside one session to imitate this split. Model
-switching can invalidate prompt caching and cost more than it saves.
-The handoff between sessions is the PACK file, not the conversation.
+By default, do **not** call `nanovec-planner` or `nanovec-verifier`
+(they are optional only for 7+ file large tasks or post-failure
+diagnosis).
 
-### Planner role (strong model session)
-
-You are the planner. You do not edit code in this role.
+### Planner role (parent Pro directly)
 
 1. Use only NanoVec tools (`code_search`, `code_impact`, `call_graph`,
-   `code_read_range`) to locate the target symbols, callers, file paths,
-   exact line ranges, and related tests. Do not explore the repository
-   with grep or whole-file reads.
-2. **Per-subtask routing (v0.3.2 loop mode)**: Do not halt an entire
-   large task with a single `routing: "direct"`. Decompose it into a
-   dependency-ordered sequence of **at most 3-4 subtasks** and output a
-   lightweight subtask manifest JSON (`id`, `purpose`, `repo`, `files`,
-   `depends_on`, `risk`, `routing`).
-   - Decide `routing` (`"pack"` or `"direct"`) per subtask: isolate
-     high-risk files (auth, secret filters, security boundaries,
-     billing) into `direct` subtasks, and route remaining code, config,
-     and docs as `pack` subtasks.
-   - Keep each `pack` subtask within **1 repository** (split cross-repo
-     work into per-repo subtask sequences).
-   - File cap per `pack` subtask: **1-3 files** for logic changes,
-     **up to 5-6 files** for routine updates (docs, version alignment,
-     config, metadata).
-   - Only pause and ask the user clarifying questions if the spec is
-     ambiguous, dependencies are cyclic, or every subtask is high-risk
-     with zero `pack` work.
-   - **Fast-path**: If the task fits in **1 subtask and 1-3 files** as a
-     `pack` task, write `plan.json` and run `pack` in the same first
-     planner call (no extra manifest-only round-trip). For an obvious
-     1-2 file bug fix with no split benefit, finishing in a single
-     `direct` step after NanoVec localization is allowed.
-3. **Sequential execution & Just-In-Time `plan.json`**: Execute
-   subtasks sequentially (never in parallel). Generate each `pack`
-   subtask's `.nanovec/packs/<task_id>/plan.json` and run `pack` only
-   after the previous subtask finishes so line numbers stay accurate.
-4. Write the plan JSON to `.nanovec/packs/<task_id>/plan.json` with
-   fields: `task_id`, `goal`, `routing`, `routing_reason`, `targets`
-   (`symbol`, `file`, `lines`, `role`: `edit`/`read`/`test`, `reason`),
+   `code_read_range`) targeting **5-6 total calls** (2-4 `code_search`
+   + targeted `code_read_range`). Avoid grep loops and whole-file
+   reads.
+2. **Batch sizing**:
+   - **1-2 files (small fix)**: Use `direct` (no `PACK.md`).
+   - **3-6 files (standard feature / change)**: Keep everything in
+     **1 single batch (`PACK.md`)** if estimated tokens fit within
+     ~6,000-8,000. Do not over-split 5-6 file features.
+   - **7+ files, or exceeding ~8,000 tokens**: Split into **2-4
+     sequential batches** (1 repo per batch) and generate each
+     `plan.json` Just-In-Time (`baseline.json` prevents false
+     positives).
+   - High-risk files (auth, secret filters, security boundaries,
+     billing) may be handled directly by the parent (Pro).
+3. **Test-context rule**: When a task includes test files, include
+   **1 similar existing test example** from the same file and **key
+   test helper signatures (20-30 lines)** in the initial `PACK.md` to
+   prevent `NEED_CONTEXT` round-trips.
+4. Write `.nanovec/packs/<task_id>/plan.json` with fields: `task_id`,
+   `goal`, `routing`, `routing_reason`, `targets` (`symbol`, `file`,
+   `lines`, `role`: `edit`/`read`/`test`, `reason`),
    `allowed_edit_files`, `forbidden`, `acceptance`, `tests`,
    `budget_tokens`, `risk`, `unknowns`.
-5. Run the deterministic pack CLI and return `pack_path` from stdout JSON:
+5. Run the deterministic CLI and pass `pack_path` to `nanovec-executor`:
 
    ```bash
-   npx -y nanovec-pack@0.3.2 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.4.0 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    This also snapshots the workspace into
@@ -98,57 +82,51 @@ You are the planner. You do not edit code in this role.
 6. Never guess file paths, line ranges, or test commands. Anything
    NanoVec did not confirm goes in `unknowns`.
 
-### Executor role (lighter model session)
+### Executor role (`nanovec-executor`, Flash)
 
-You are the executor. The PACK is your entire world for this task.
+`nanovec-executor` has `read_file`, `edit_file`, `write_file`, and
+`run_command` (sandbox) enabled and runs edits + specified tests in a
+single hop.
 
-1. Read only the PACK. Do not explore the repository, do not grep, do
-   not open files that are not listed in the PACK.
-2. Edit only the files listed under allowed edit files in the PACK.
+1. Read only `PACK.md` (and exact target files listed under
+   `allowed_edit_files` when editing). Never explore the repository or
+   read source files outside the PACK.
+2. Edit only the files listed under `allowed_edit_files`.
 3. If information is missing, do not guess. Reply with exactly one line:
    `NEED_CONTEXT: <symbol name> / <why you need it>`
-   and stop. The missing symbol will be added to the PACK.
-4. If the acceptance criteria cannot be met within the PACK scope,
-   reply `BLOCKED: <reason>` and stop.
-5. When done, report: changed files, tests run and their results, and
-   how each acceptance criterion is met. Keep it brief; the diff and
-   test results matter more than explanation.
-6. In sequential loop mode, prior subtasks may leave uncommitted edits
-   in the workspace; `pack-verify` tracks them via `baseline.json`.
-   Never touch files outside `allowed_edit_files`.
+   and stop.
+4. If acceptance criteria cannot be met within scope, reply
+   `BLOCKED: <reason>` and stop.
+5. Run the tests listed in the PACK and report briefly: changed files,
+   test commands and results, and how each acceptance criterion is met.
+6. In multi-batch sequential loops, prior batches may leave uncommitted
+   edits; `pack-verify` tracks them via `baseline.json`. Never touch
+   files outside `allowed_edit_files`.
 
 ### Expansion limit & retry escalation
 
-NEED_CONTEXT expansions are allowed at most twice per subtask using:
+NEED_CONTEXT expansions are allowed at most twice per batch using:
 
 ```bash
-npx -y nanovec-pack@0.3.2 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+npx -y nanovec-pack@0.4.0 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
 ```
 
-If a `pack` subtask fails `pack-verify` or tests, retry **that subtask
-only at most 1 time**. If the 2nd attempt also fails, automatically
-escalate **that subtask only to `direct` (stronger model)** and
-continue the remaining subtasks instead of looping infinitely or
-stopping the entire task.
+### Verification (deterministic CLI, 0 LLM turns)
 
-### Reviewer role
-
-Before final review, run:
+After `nanovec-executor` finishes, run:
 
 ```bash
-npx -y nanovec-pack@0.3.2 pack-verify <task_id>
+npx -y nanovec-pack@0.4.0 pack-verify <task_id>
 ```
 
-`pack-verify` checks only files changed since `baseline.json` was
-recorded at `pack` time. Run tests after code-changing subtasks and at
-final integration (doc-only batches may skip intermediate test runs).
-Judge only from the plan, the `pack-verify` JSON result, the diff, and
-the test results. Do not re-explore the repository. If `pack-verify`
-returns `ok: false`, do not mark the task as passed. Check: acceptance
-criteria met, changed files within the allowed list, no behavior changes
-outside the task, and no code that looks guessed from outside the PACK.
-Anything you cannot confirm from these materials, say so explicitly
-instead of assuming it passed.
+`pack-verify` checks only files changed since `baseline.json`.
+- If `ok: true` AND all tests reported by `nanovec-executor` passed:
+  skip `nanovec-verifier` and report completion (or continue to the
+  next batch for 7+ file tasks).
+- If `ok: false` OR tests fail: retry `nanovec-executor` **at most 1
+  time** with the exact failure output; if it fails a 2nd time, close
+  the guard if active and finish that batch directly with the stronger
+  model (Pro).
 
 ## Safety
 
