@@ -5,7 +5,7 @@ Deterministic context pack CLI and Antigravity plugin for **NanoVec Pack mode**.
 A strong planner model locates targets using [NanoVec Code MCP](https://nanovec.dev) and writes a `plan.json`. `nanovec-pack` deterministically extracts exact 1-based line-numbered ranges from local files into `.nanovec/packs/<task_id>/PACK.md` so a lighter executor model (such as Gemini Flash or Gemini Helium) can edit safely without exploring the repository or copying code by hand.
 
 - **Zero dependencies**: Node.js 18+ built-in modules only.
-- **14 programming languages**: Works with `nanovec-mcp@0.9.31` across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
+- **14 programming languages**: Works with `nanovec-mcp@0.9.32` across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
 - **Deterministic**: Same `plan.json` + same file state produces the same `PACK.md` (excluding timestamp).
 - **Asymmetric Lean 1-Hop mode (v0.4.x)**: Flagship parent models (Neon / Carbon) plan directly via NanoVec's sensor contract (`local_blind_spots` / `indexed_files_in_scope`), handle blind-spot or high-risk boundary files via `direct`, and delegate cohesive 3-6 file changes in 1 single `PACK.md` to a physically guarded `nanovec-executor` (Helium / Flash: write + sandbox test tools enabled, MCP & subagent tools disabled), closing with deterministic `pack-verify` (0 LLM verifier turns). Large 7+ file tasks scale to 2-4 sequential batches via `baseline.json`.
 - **Fail-safe**: Blocks path traversal, symlink escapes, secret files (`.env`, keys, credentials), secret-like literals, budget overflows, and out-of-scope edits (`PreToolUse` hook + `pack-guard` / `pack-verify`).
@@ -25,7 +25,7 @@ npx -y nanovec-pack@latest install --workspace
 Reload Antigravity, open **Customizations > Installed**, and enable **NanoVec Pack**. Then run `/nanovec` (full auto) or `/nanovec-plan` (plan + `PACK.md` only).
 
 - **Windows note**: If PowerShell execution policy blocks `npx`, run the command in Command Prompt (`cmd`) or Git Bash.
-- **Avoiding duplicate MCP servers**: The plugin bundles `nanovec-code` (`nanovec-mcp@0.9.31` in auto-root mode). Because Antigravity namespaces MCP servers per plugin, disable the standalone `nanovec` plugin (or avoid duplicating `nanovec-code` in `.mcp.json`) when using **NanoVec Pack**.
+- **Avoiding duplicate MCP servers**: The plugin bundles `nanovec-code` (`nanovec-mcp@0.9.32` in auto-root mode). Because Antigravity namespaces MCP servers per plugin, disable the standalone `nanovec` plugin (or avoid duplicating `nanovec-code` in `.mcp.json`) when using **NanoVec Pack**.
 
 See [plugin/README.md](./plugin/README.md) for plugin internals.
 

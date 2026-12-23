@@ -43,7 +43,7 @@ You are the planner in NanoVec Pack mode. Do not edit source code in this role.
 5. Run:
 
    ```bash
-   npx -y nanovec-pack@0.4.1 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.4.2 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    Return `pack_path` from stdout JSON. If the command fails, report the error
