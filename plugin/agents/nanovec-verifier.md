@@ -1,10 +1,11 @@
 ---
 name: nanovec-verifier
-description: Optional read-only verifier subagent (for 7+ file tasks or failure diagnosis only). In NanoVec Pack v0.4.0 Lean 1-Hop mode, deterministic pack-verify + executor test results replace this step by default.
+description: Optional read-only verifier subagent (for 7+ file tasks or failure diagnosis only). In NanoVec Pack Lean 1-Hop mode, deterministic pack-verify + executor test results replace this step by default.
 model: pro
 mainAgent: false
 subagent: true
 inheritMcp: false
+inheritCustomizations: false
 tools:
   - read_file
   - send_message

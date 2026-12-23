@@ -939,7 +939,7 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.4.0");
+    assert.equal(installedPlugin.version, "0.4.1");
     const installedMcp = JSON.parse(
       fs.readFileSync(path.join(customDest, "mcp_config.json"), "utf8")
     );
@@ -947,6 +947,35 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
       !installedMcp.mcpServers["nanovec-code"].args.includes("--root"),
       "mcp_config.json should use auto-root mode without fixed --root"
     );
+    assert.ok(
+      installedMcp.mcpServers["nanovec-code"].args.includes("nanovec-mcp@0.9.31"),
+      "mcp_config.json should pin existing nanovec-mcp@0.9.31"
+    );
+
+    // 必須ファイル一式が漏れなく配置され、nanovec-executor に編集・コマンド権限と物理隔離が含まれること
+    const expectedRelFiles = [
+      "rules/AGENTS.md",
+      "skills/nanovec/SKILL.md",
+      "skills/nanovec-plan/SKILL.md",
+      "skills/nanovec-edit/SKILL.md",
+      "agents/nanovec-executor.md",
+      "agents/nanovec-planner.md",
+      "agents/nanovec-verifier.md",
+    ];
+    for (const rel of expectedRelFiles) {
+      const installedText = fs.readFileSync(path.join(customDest, rel), "utf8");
+      const sourceText = fs.readFileSync(path.join(PROJECT_ROOT, "plugin", rel), "utf8");
+      assert.equal(installedText, sourceText, `installed ${rel} must match bundled plugin source`);
+    }
+    const installedExec = fs.readFileSync(
+      path.join(customDest, "agents", "nanovec-executor.md"),
+      "utf8"
+    );
+    assert.match(installedExec, /- edit_file/);
+    assert.match(installedExec, /- write_file/);
+    assert.match(installedExec, /- run_command/);
+    assert.match(installedExec, /^inheritMcp:\s*false\s*$/m);
+    assert.match(installedExec, /^inheritCustomizations:\s*false\s*$/m);
   } finally {
     fs.rmSync(wsDir, { recursive: true, force: true });
     fs.rmSync(customDir, { recursive: true, force: true });
@@ -969,7 +998,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     assert.equal(reinstall.installed_to, destDir);
     assert.equal(reinstall.overwritten_in_place, undefined);
     const updatedPlugin = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
-    assert.equal(updatedPlugin.version, "0.4.0");
+    assert.equal(updatedPlugin.version, "0.4.1");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
@@ -985,7 +1014,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       assert.equal(fallbackRes.ok, true);
       assert.equal(fallbackRes.overwritten_in_place, true);
       const afterFallback = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
-      assert.equal(afterFallback.version, "0.4.0");
+      assert.equal(afterFallback.version, "0.4.1");
     }
 
     // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内
@@ -1166,25 +1195,35 @@ test("17. pack-verify (v0.3.0 連続ループ): baseline.json により前サブ
   }
 });
 
-test("18. plugin/agents: 各サブエージェントの YAML frontmatter に最小権限 tools と commandExecutionPolicy が定義されている", () => {
+test("18. plugin/agents: 各サブエージェントの YAML frontmatter に最小権限 tools・commandExecutionPolicy・物理隔離・有効な相対パスが定義されている", () => {
   const agentsDir = path.join(PROJECT_ROOT, "plugin", "agents");
+  const parseListField = (body, key) => {
+    const re = new RegExp(`^${key}:\\r?\\n((?:[ \\t]+-\\s+\\S+\\r?\\n?)+)`, "m");
+    const m = body.match(re);
+    if (!m) return [];
+    return m[1]
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("-"))
+      .map((line) => line.replace(/^-\s+/, ""));
+  };
+  const parseScalarField = (body, key) => {
+    const re = new RegExp(`^${key}:\\s*(\\S+)\\s*$`, "m");
+    const m = body.match(re);
+    return m ? m[1] : null;
+  };
   const parseFrontmatter = (fileName) => {
     const raw = fs.readFileSync(path.join(agentsDir, fileName), "utf8");
     const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     assert.ok(match, `${fileName}: YAML frontmatter is missing`);
     const body = match[1];
-    const policyMatch = body.match(/^commandExecutionPolicy:\s*(\S+)\s*$/m);
-    const toolsMatch = body.match(/^tools:\r?\n((?:[ \t]+-\s+\S+\r?\n?)+)/m);
-    const tools = toolsMatch
-      ? toolsMatch[1]
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter((line) => line.startsWith("-"))
-          .map((line) => line.replace(/^-\s+/, ""))
-      : [];
     return {
-      tools,
-      commandExecutionPolicy: policyMatch ? policyMatch[1] : null,
+      tools: parseListField(body, "tools"),
+      skills: parseListField(body, "skills"),
+      hooks: parseListField(body, "hooks"),
+      commandExecutionPolicy: parseScalarField(body, "commandExecutionPolicy"),
+      inheritMcp: parseScalarField(body, "inheritMcp"),
+      inheritCustomizations: parseScalarField(body, "inheritCustomizations"),
     };
   };
 
@@ -1194,21 +1233,95 @@ test("18. plugin/agents: 各サブエージェントの YAML frontmatter に最�
     "edit_file",
     "write_file",
     "run_command",
+    "manage_task",
     "send_message",
   ]);
   assert.equal(executor.commandExecutionPolicy, "sandbox");
+  assert.equal(executor.inheritMcp, "false");
+  assert.equal(executor.inheritCustomizations, "false");
+  assert.ok(!executor.tools.includes("invoke_subagent"), "executor must not spawn subagents");
+  assert.ok(!executor.tools.includes("define_subagent"), "executor must not define subagents");
+  assert.deepEqual(executor.skills, ["../skills/nanovec-edit"]);
+  assert.equal(
+    fs.existsSync(path.resolve(agentsDir, executor.skills[0], "SKILL.md")),
+    true,
+    "executor skill path must resolve relative to plugin/agents/"
+  );
+  assert.deepEqual(executor.hooks, ["../hooks.json"]);
+  assert.equal(
+    fs.existsSync(path.resolve(agentsDir, executor.hooks[0])),
+    true,
+    "executor hooks path must resolve relative to plugin/agents/"
+  );
 
   const planner = parseFrontmatter("nanovec-planner.md");
   assert.deepEqual(planner.tools, [
     "read_file",
     "write_file",
     "run_command",
+    "manage_task",
     "send_message",
   ]);
   assert.equal(planner.commandExecutionPolicy, "sandbox");
+  assert.equal(planner.inheritMcp, "true");
   assert.ok(!planner.tools.includes("edit_file"), "planner must not have edit_file");
+  assert.deepEqual(planner.skills, ["../skills/nanovec-plan"]);
+  assert.equal(
+    fs.existsSync(path.resolve(agentsDir, planner.skills[0], "SKILL.md")),
+    true,
+    "planner skill path must resolve relative to plugin/agents/"
+  );
 
   const verifier = parseFrontmatter("nanovec-verifier.md");
   assert.deepEqual(verifier.tools, ["read_file", "send_message"]);
   assert.equal(verifier.commandExecutionPolicy, null);
+  assert.equal(verifier.inheritMcp, "false");
+  assert.equal(verifier.inheritCustomizations, "false");
+});
+
+test("19. 公開ドキュメント・ルール・スキルの非対称契約整合および内部アルゴリズム用語の不記載確認", () => {
+  const docRelPaths = [
+    "README.md",
+    "PACK_TEMPLATE.md",
+    "plugin/README.md",
+    "plugin/rules/AGENTS.md",
+    "plugin/skills/nanovec/SKILL.md",
+    "plugin/skills/nanovec-plan/SKILL.md",
+    "plugin/skills/nanovec-edit/SKILL.md",
+    "plugin/agents/nanovec-executor.md",
+    "plugin/agents/nanovec-planner.md",
+    "plugin/agents/nanovec-verifier.md",
+  ];
+  const forbiddenTermsRe = /\b(BM25|Model2Vec|AST)\b|tree-sitter/i;
+
+  for (const rel of docRelPaths) {
+    const text = fs.readFileSync(path.join(PROJECT_ROOT, rel), "utf8");
+    assert.equal(
+      forbiddenTermsRe.test(text),
+      false,
+      `${rel} must not contain internal engine implementation jargon`
+    );
+  }
+
+  // 旗艦向けセンサー契約・死角連動ルーティングが含まれること
+  for (const flagshipRel of [
+    "plugin/rules/AGENTS.md",
+    "plugin/skills/nanovec/SKILL.md",
+    "plugin/skills/nanovec-plan/SKILL.md",
+  ]) {
+    const text = fs.readFileSync(path.join(PROJECT_ROOT, flagshipRel), "utf8");
+    assert.match(text, /local_blind_spots/);
+    assert.match(text, /indexed_files_in_scope/);
+    assert.match(text, /secret_filtered/);
+  }
+
+  // 軽量 Executor 側の厳格手順ガードが維持されていること
+  const editSkill = fs.readFileSync(
+    path.join(PROJECT_ROOT, "plugin/skills/nanovec-edit/SKILL.md"),
+    "utf8"
+  );
+  assert.match(editSkill, /NEED_CONTEXT:/);
+  assert.match(editSkill, /allowed_edit_files/);
+  assert.match(editSkill, /PreToolUse/);
+  assert.match(editSkill, /pack-verify/);
 });

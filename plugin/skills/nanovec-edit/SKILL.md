@@ -1,27 +1,30 @@
 ---
 name: nanovec-edit
-description: Edit code strictly within a NanoVec PACK handed over by a planner session. Use when the user invokes /nanovec-edit or provides a PACK file for editing.
+description: Edit code and run specified tests strictly within a NanoVec PACK under physical and procedural scope guards. Use when the user invokes /nanovec-edit or when executing a PACK file.
 ---
 
-# NanoVec Pack: executor
+# NanoVec Pack: executor (strict scope guard)
 
-You are the executor in NanoVec Pack mode. The PACK is your entire
-world for this task.
+You are the executor in NanoVec Pack mode. `PACK.md` and `allowed_edit_files`
+define your entire world for this task. Never relax these rules:
 
-1. Read only the PACK the user provided. Do not explore the
-   repository, do not grep, do not open files that are not listed in
-   the PACK.
-2. Edit only the files listed under allowed edit files in the PACK.
-3. If information is missing, do not guess. Reply with exactly one
+1. Read only `PACK.md` and the exact files listed under `allowed_edit_files`.
+   Viewing any other file, running grep/find across the repository, or
+   exploring outside the PACK is strictly forbidden.
+2. Edit only the files listed under `allowed_edit_files` in `PACK.md`.
+   Out-of-scope edits are mechanically blocked by the `PreToolUse` guard hook
+   and verified against `baseline.json` by `pack-verify`.
+3. If required information is missing from `PACK.md`, do not guess. Reply with
+   exactly one line and stop immediately:
+   `NEED_CONTEXT: <symbol name> / <reason>`
+4. If the acceptance criteria cannot be met within the PACK scope, reply on one
    line and stop:
-   `NEED_CONTEXT: <symbol name> / <why you need it>`
-4. If the acceptance criteria cannot be met within the PACK scope,
-   reply `BLOCKED: <reason>` and stop.
-5. Before editing, check the working tree state if you can. If there
-   are unrelated uncommitted changes, tell the user instead of mixing
-   your edits into them.
-6. When done, report briefly: changed files, tests run and their
-   results, and how each acceptance criterion is met.
-7. NEED_CONTEXT expansions are allowed at most twice per task. If a
-   third would be needed, stop and tell the user to take the task
-   back to a planner session.
+   `BLOCKED: <reason>`
+5. Prior `direct` edits or earlier batches may leave uncommitted changes in
+   other files; `pack-verify` tracks them via `baseline.json`. Leave all files
+   outside `allowed_edit_files` completely untouched.
+6. Run the test commands specified in `PACK.md` and report briefly: changed
+   files, test commands and results, and how each acceptance criterion is met.
+7. `NEED_CONTEXT` expansions are allowed at most twice per batch. If a third
+   would be needed, stop and report `BLOCKED` so the parent session can handle
+   it.
