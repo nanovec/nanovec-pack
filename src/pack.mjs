@@ -1532,11 +1532,20 @@ export function runInstallPlugin({ workspace = false, rootDir = process.cwd(), t
     }
   }
 
+  const warnings = [];
+  const legacyNanovecDir = path.join(path.dirname(destDir), "nanovec");
+  if (fs.existsSync(legacyNanovecDir) && path.resolve(legacyNanovecDir) !== path.resolve(destDir)) {
+    warnings.push(
+      `Legacy "nanovec" plugin detected at "${legacyNanovecDir}". Disable or uninstall it in Customizations > Installed so agents do not call an older nanovec-mcp version.`
+    );
+  }
+
   return {
     ok: true,
     scope,
     installed_to: destDir,
     ...(overwrittenInPlace ? { overwritten_in_place: true } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
     next_steps: [
       "Reload Antigravity, open Customizations > Installed, and enable NanoVec Pack.",
       "Run /nanovec (full auto) or /nanovec-plan (plan + PACK.md only).",

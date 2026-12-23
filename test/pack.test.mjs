@@ -939,17 +939,14 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.4.2");
+    assert.equal(installedPlugin.version, "0.4.3");
     const installedMcp = JSON.parse(
       fs.readFileSync(path.join(customDest, "mcp_config.json"), "utf8")
     );
-    assert.ok(
-      !installedMcp.mcpServers["nanovec-code"].args.includes("--root"),
-      "mcp_config.json should use auto-root mode without fixed --root"
-    );
-    assert.ok(
-      installedMcp.mcpServers["nanovec-code"].args.includes("nanovec-mcp@0.9.32"),
-      "mcp_config.json should pin existing nanovec-mcp@0.9.32"
+    assert.deepEqual(
+      installedMcp.mcpServers["nanovec-code"].args,
+      ["-y", "nanovec-mcp@0.9.32", "--root", "auto"],
+      "mcp_config.json should pin nanovec-mcp@0.9.32 with --root auto for auto-root binding"
     );
 
     // 必須ファイル一式が漏れなく配置され、nanovec-executor に編集・コマンド権限と物理隔離が含まれること
@@ -998,7 +995,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     assert.equal(reinstall.installed_to, destDir);
     assert.equal(reinstall.overwritten_in_place, undefined);
     const updatedPlugin = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
-    assert.equal(updatedPlugin.version, "0.4.2");
+    assert.equal(updatedPlugin.version, "0.4.3");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
@@ -1014,7 +1011,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       assert.equal(fallbackRes.ok, true);
       assert.equal(fallbackRes.overwritten_in_place, true);
       const afterFallback = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
-      assert.equal(afterFallback.version, "0.4.2");
+      assert.equal(afterFallback.version, "0.4.3");
     }
 
     // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内
@@ -1085,6 +1082,26 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     fs.mkdirSync = origMkdirSync;
     fs.rmSync = origRmSync;
     fs.cpSync = origCpSync;
+    fs.rmSync(baseDir, { recursive: true, force: true });
+  }
+});
+
+test("17. install: mcp_config.json に --root auto が含まれ、旧 nanovec プラグイン共存時に warnings を返す", () => {
+  const baseDir = makeTempDir("code-pack-legacy-warn-");
+  const legacyDir = path.join(baseDir, "nanovec");
+  const destDir = path.join(baseDir, "nanovec-pack");
+  try {
+    fs.mkdirSync(legacyDir, { recursive: true });
+    const res = runInstallPlugin({ targetDir: destDir });
+    assert.equal(res.ok, true);
+    assert.ok(Array.isArray(res.warnings) && res.warnings.length === 1);
+    assert.match(res.warnings[0], /Legacy "nanovec" plugin detected/);
+    assert.equal(fs.existsSync(legacyDir), true, "legacy plugin must not be deleted automatically");
+
+    const installedMcp = JSON.parse(fs.readFileSync(path.join(destDir, "mcp_config.json"), "utf8"));
+    const args = installedMcp?.mcpServers?.["nanovec-code"]?.args || [];
+    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.32", "--root", "auto"]);
+  } finally {
     fs.rmSync(baseDir, { recursive: true, force: true });
   }
 });

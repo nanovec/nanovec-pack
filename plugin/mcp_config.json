@@ -4,7 +4,9 @@
       "command": "npx",
       "args": [
         "-y",
-        "nanovec-mcp@0.9.32"
+        "nanovec-mcp@0.9.32",
+        "--root",
+        "auto"
       ]
     }
   }
