@@ -4,7 +4,7 @@ Antigravity 用の NanoVec Pack プラグインです。計画役・実行役・
 
 中身:
 
-- `plugin.json` — 表示名 `NanoVec Pack`、version `0.4.3`、Pack モード入口を含む `suggestedPrompts`
+- `.antigravity-plugin/plugin.json` — Antigravity 用プラグインマニフェスト（表示名 `NanoVec Pack`、version `0.4.3`、Pack モード入口を含む `suggestedPrompts`）
 - `mcp_config.json` — `npx -y nanovec-mcp@0.9.32`（auto-root モード、サーバー名 `nanovec-code`、Rattle `.rt` を含む 14 言語対応）
 - `hooks.json` / `scripts/pack-guard-hook.mjs` — `edit_file` / `write_file` 実行前の `PreToolUse` ガード（`.nanovec/active-pack.json` が存在するときのみ許可外ファイルの編集をブロック）
 - `rules/AGENTS.md` — 非対称ルール（旗艦モデル：センサー契約 `local_blind_spots` / `indexed_files_in_scope` ＋ 死角連動 `direct` ルーティング ／ 軽量モデル：物理・手順ガード厳格維持）
@@ -30,6 +30,24 @@ Antigravity を再起動し、左サイドバーの **Customizations > Installed
 
 - **Windows 補足**: PowerShell の実行ポリシー等で `npx` が止まる場合は、コマンドプロンプト（`cmd`）または Git Bash で実行してください。
 - **既存 `nanovec` プラグイン／`nanovec-mcp` との併用（二重登録の回避）**: 本プラグインには `nanovec-code` MCP（auto-root モード）が同梱されています。Antigravity ではプラグインごとに別 MCP として登録されるため、単体の `nanovec` プラグインや手動の `.mcp.json` に `nanovec-code` を入れている場合は、単体 `nanovec` プラグイン側を OFF にするか定義を 1 つに統一してください。
+
+## マルチクライアント構成と拡張ポイント
+
+`plugin/` は共通コア資産（`rules/AGENTS.md`・`skills/`）とクライアント固有マニフェストを分離したレイアウトを採用しています。
+
+```text
+plugin/
+├── .antigravity-plugin/plugin.json  # Antigravity 用マニフェスト
+├── rules/AGENTS.md                  # 共通ルール（単一ソース）
+├── skills/                          # 共通スキル（nanovec / nanovec-plan / nanovec-edit）
+├── agents/                          # サブエージェント定義
+├── hooks.json / scripts/            # PreToolUse ガード
+└── mcp_config.json                  # 同梱 nanovec-code MCP 設定
+```
+
+- **共通コアの再利用**: `rules/AGENTS.md` と `skills/` に非対称コントラクトと手順ガードを集約しています。
+- **将来のクライアント拡張**: Claude Code（`.claude-plugin/`）、Cursor（`.cursor-plugin/`）、Codex、Gemini CLI などの対応を追加する際は、既存の `.antigravity-plugin/plugin.json` や `rules/AGENTS.md` / `skills/` を壊さずにクライアント固有のマニフェストやルール定義を追加できます。
+- **インストーラ互換**: `npx -y nanovec-pack@latest install`（および `--workspace`）は `plugin/` 一式をそのまま配置するため、将来のクライアント追加後も Antigravity 向けの導入コマンドはそのまま動作します。
 
 ## 検証
 

@@ -1452,7 +1452,10 @@ export function runPackClose({ taskId, rootDir = process.cwd() } = {}) {
 export function runInstallPlugin({ workspace = false, rootDir = process.cwd(), targetDir } = {}) {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const pluginSrcDir = path.resolve(__dirname, "..", "plugin");
-  if (!fs.existsSync(path.join(pluginSrcDir, "plugin.json"))) {
+  const hasManifest =
+    fs.existsSync(path.join(pluginSrcDir, ".antigravity-plugin", "plugin.json")) ||
+    fs.existsSync(path.join(pluginSrcDir, "plugin.json"));
+  if (!hasManifest) {
     throw new PackError("install_error", 1, "Bundled plugin/ directory not found in package.");
   }
 

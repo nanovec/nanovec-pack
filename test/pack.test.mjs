@@ -924,7 +924,11 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     assert.equal(wsOut.scope, "workspace");
     const expectedWsDest = path.join(wsDir, ".agents", "plugins", "nanovec-pack");
     assert.equal(wsOut.installed_to, expectedWsDest);
-    assert.equal(fs.existsSync(path.join(expectedWsDest, "plugin.json")), true);
+    assert.equal(
+      fs.existsSync(path.join(expectedWsDest, ".antigravity-plugin", "plugin.json")),
+      true
+    );
+    assert.equal(fs.existsSync(path.join(expectedWsDest, "plugin.json")), false);
     assert.equal(fs.existsSync(path.join(expectedWsDest, "hooks.json")), true);
     assert.equal(fs.existsSync(path.join(expectedWsDest, "scripts", "pack-guard-hook.mjs")), true);
     assert.equal(fs.existsSync(path.join(expectedWsDest, "mcp_config.json")), true);
@@ -937,7 +941,7 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     assert.equal(customOut.scope, "custom");
     assert.equal(customOut.installed_to, customDest);
     const installedPlugin = JSON.parse(
-      fs.readFileSync(path.join(customDest, "plugin.json"), "utf8")
+      fs.readFileSync(path.join(customDest, ".antigravity-plugin", "plugin.json"), "utf8")
     );
     assert.equal(installedPlugin.version, "0.4.3");
     const installedMcp = JSON.parse(
@@ -988,18 +992,20 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
 
   try {
     // 1. 既存 destDir がある状態での通常再インストール成功
-    writeFile(destDir, "plugin.json", JSON.stringify({ version: "0.0.1" }));
+    writeFile(destDir, ".antigravity-plugin/plugin.json", JSON.stringify({ version: "0.0.1" }));
     const reinstall = runInstallPlugin({ targetDir: destDir });
     assert.equal(reinstall.ok, true);
     assert.equal(reinstall.scope, "custom");
     assert.equal(reinstall.installed_to, destDir);
     assert.equal(reinstall.overwritten_in_place, undefined);
-    const updatedPlugin = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
+    const updatedPlugin = JSON.parse(
+      fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
+    );
     assert.equal(updatedPlugin.version, "0.4.3");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
-      writeFile(destDir, "plugin.json", JSON.stringify({ version: "0.0.0" }));
+      writeFile(destDir, ".antigravity-plugin/plugin.json", JSON.stringify({ version: "0.0.0" }));
       fs.rmSync = () => {
         const err = new Error(`mock ${code} on rmSync`);
         err.code = code;
@@ -1010,7 +1016,9 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       const fallbackRes = runInstallPlugin({ targetDir: destDir });
       assert.equal(fallbackRes.ok, true);
       assert.equal(fallbackRes.overwritten_in_place, true);
-      const afterFallback = JSON.parse(fs.readFileSync(path.join(destDir, "plugin.json"), "utf8"));
+      const afterFallback = JSON.parse(
+        fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
+      );
       assert.equal(afterFallback.version, "0.4.3");
     }
 
@@ -1341,4 +1349,105 @@ test("19. 公開ドキュメント・ルール・スキルの非対称契約整�
   assert.match(editSkill, /allowed_edit_files/);
   assert.match(editSkill, /PreToolUse/);
   assert.match(editSkill, /pack-verify/);
+});
+
+test("20. plugin/.antigravity-plugin/plugin.json の JSON 構文と Antigravity マニフェスト必須項目検証", () => {
+  const pluginDir = path.join(PROJECT_ROOT, "plugin");
+  const manifestPath = path.join(pluginDir, ".antigravity-plugin", "plugin.json");
+  const raw = fs.readFileSync(manifestPath, "utf8");
+  const manifest = JSON.parse(raw);
+
+  assert.equal(typeof manifest, "object");
+  assert.notEqual(manifest, null);
+  assert.equal(Array.isArray(manifest), false);
+
+  const requiredKeys = [
+    "$schema",
+    "name",
+    "displayName",
+    "version",
+    "description",
+    "logo",
+    "suggestedPrompts",
+    "author",
+    "homepage",
+    "repository",
+    "license",
+    "keywords",
+  ];
+  const allowedKeys = new Set(requiredKeys);
+
+  for (const key of Object.keys(manifest)) {
+    assert.equal(allowedKeys.has(key), true, `unexpected top-level key in plugin.json: ${key}`);
+  }
+  for (const key of requiredKeys) {
+    assert.equal(Object.hasOwn(manifest, key), true, `missing required key in plugin.json: ${key}`);
+  }
+
+  assert.equal(typeof manifest.$schema, "string");
+  assert.match(manifest.$schema, /^https?:\/\//);
+
+  assert.equal(typeof manifest.name, "string");
+  assert.match(manifest.name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+
+  assert.equal(typeof manifest.displayName, "string");
+  assert.ok(manifest.displayName.trim().length > 0);
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
+  assert.equal(typeof manifest.version, "string");
+  assert.match(
+    manifest.version,
+    /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+  );
+  assert.equal(manifest.version, pkg.version);
+
+  assert.equal(typeof manifest.description, "string");
+  assert.ok(manifest.description.trim().length > 0);
+
+  assert.equal(typeof manifest.logo, "string");
+  assert.ok(manifest.logo.trim().length > 0);
+  const logoAbs = path.resolve(pluginDir, manifest.logo);
+  const relativeLogo = path.relative(pluginDir, logoAbs);
+  assert.equal(
+    relativeLogo.startsWith("..") || path.isAbsolute(relativeLogo),
+    false,
+    "logo must resolve inside plugin/"
+  );
+  assert.equal(fs.existsSync(logoAbs) && fs.statSync(logoAbs).isFile(), true);
+
+  assert.equal(Array.isArray(manifest.suggestedPrompts), true);
+  assert.ok(
+    manifest.suggestedPrompts.length >= 1 && manifest.suggestedPrompts.length <= 3,
+    "suggestedPrompts must contain 1..3 entries"
+  );
+  for (const prompt of manifest.suggestedPrompts) {
+    assert.equal(typeof prompt, "string");
+    assert.ok(prompt.trim().length > 0);
+  }
+
+  assert.equal(typeof manifest.author, "object");
+  assert.notEqual(manifest.author, null);
+  assert.equal(Array.isArray(manifest.author), false);
+  assert.equal(typeof manifest.author.name, "string");
+  assert.ok(manifest.author.name.trim().length > 0);
+  if (Object.hasOwn(manifest.author, "url")) {
+    assert.equal(typeof manifest.author.url, "string");
+    assert.match(manifest.author.url, /^https?:\/\//);
+  }
+
+  assert.equal(typeof manifest.homepage, "string");
+  assert.match(manifest.homepage, /^https?:\/\//);
+
+  assert.equal(typeof manifest.repository, "string");
+  assert.ok(manifest.repository.trim().length > 0);
+
+  assert.equal(typeof manifest.license, "string");
+  assert.ok(manifest.license.trim().length > 0);
+
+  assert.equal(Array.isArray(manifest.keywords), true);
+  assert.ok(manifest.keywords.length > 0);
+  for (const kw of manifest.keywords) {
+    assert.equal(typeof kw, "string");
+    assert.ok(kw.trim().length > 0);
+  }
 });

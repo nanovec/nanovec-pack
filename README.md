@@ -29,6 +29,28 @@ Reload Antigravity, open **Customizations > Installed**, and enable **NanoVec Pa
 
 See [plugin/README.md](./plugin/README.md) for plugin internals.
 
+### Multi-Client Plugin Layout
+
+The bundled `plugin/` directory uses a shared-core layout so Antigravity works out of the box while leaving clean extension points for future clients:
+
+```text
+plugin/
+├── .antigravity-plugin/
+│   └── plugin.json        # Antigravity manifest
+├── rules/
+│   └── AGENTS.md          # Shared planner/executor contract rules
+├── skills/                # Shared /nanovec, /nanovec-plan, /nanovec-edit skills
+├── agents/                # Subagent definitions (executor, planner, verifier)
+├── hooks.json             # PreToolUse edit guard config
+├── scripts/               # Hook scripts (pack-guard-hook.mjs)
+├── mcp_config.json        # Bundled nanovec-code MCP config
+└── assets/logo.png
+```
+
+- **Shared core**: `plugin/rules/AGENTS.md` and `plugin/skills/` hold the client-agnostic workflow and guard rules as a single source of truth.
+- **Future client extension points**: Additional clients can add their own manifest or rule directories alongside `.antigravity-plugin/`—for example Claude Code (`.claude-plugin/`), Cursor (`.cursor-plugin/`), Codex, or Gemini CLI—referencing the shared `rules/AGENTS.md` and `skills/`.
+- **Install compatibility**: `npx -y nanovec-pack@latest install` (and `--workspace`) copies the `plugin/` tree cleanly, so adding client-specific directories does not break existing Antigravity installations.
+
 ## CLI Usage
 
 ```bash
