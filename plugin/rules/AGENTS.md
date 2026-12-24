@@ -83,7 +83,7 @@ By default, do **not** call `nanovec-planner` or `nanovec-verifier`
    `acceptance`, `tests`, `budget_tokens`, `risk`, `unknowns`) and run:
 
    ```bash
-   npx -y nanovec-pack@0.4.4 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.4.5 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    This writes `PACK.md`, `manifest.json`, `baseline.json`, and
@@ -120,13 +120,13 @@ physically disabled.
 `NEED_CONTEXT` expansions are allowed at most twice per batch:
 
 ```bash
-npx -y nanovec-pack@0.4.4 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+npx -y nanovec-pack@0.4.5 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
 ```
 
 After `nanovec-executor` finishes, run:
 
 ```bash
-npx -y nanovec-pack@0.4.4 pack-verify <task_id>
+npx -y nanovec-pack@0.4.5 pack-verify <task_id>
 ```
 
 `pack-verify` checks only files changed since `baseline.json`.
@@ -134,7 +134,7 @@ npx -y nanovec-pack@0.4.4 pack-verify <task_id>
   `nanovec-verifier` and report completion (or continue to the next batch).
 - If `ok: false` OR tests fail: retry `nanovec-executor` **at most 1 time**
   with the exact failure output; if it fails a 2nd time, run
-  `npx -y nanovec-pack@0.4.4 pack-close` if a guard is active and finish that
+  `npx -y nanovec-pack@0.4.5 pack-close` if a guard is active and finish that
   batch via `direct` in the parent flagship session.
 
 ## Safety

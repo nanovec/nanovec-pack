@@ -943,14 +943,14 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.4.4");
+    assert.equal(installedPlugin.version, "0.4.5");
     const installedMcp = JSON.parse(
       fs.readFileSync(path.join(customDest, "mcp_config.json"), "utf8")
     );
     assert.deepEqual(
       installedMcp.mcpServers["nanovec-code"].args,
-      ["-y", "nanovec-mcp@0.9.32", "--root", "auto"],
-      "mcp_config.json should pin nanovec-mcp@0.9.32 with --root auto for auto-root binding"
+      ["-y", "nanovec-mcp@0.9.33", "--root", "auto"],
+      "mcp_config.json should pin nanovec-mcp@0.9.33 with --root auto for auto-root binding"
     );
 
     // 必須ファイル一式が漏れなく配置され、nanovec-executor に編集・コマンド権限と物理隔離が含まれること
@@ -1001,7 +1001,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     const updatedPlugin = JSON.parse(
       fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(updatedPlugin.version, "0.4.4");
+    assert.equal(updatedPlugin.version, "0.4.5");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
@@ -1019,7 +1019,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       const afterFallback = JSON.parse(
         fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
       );
-      assert.equal(afterFallback.version, "0.4.4");
+      assert.equal(afterFallback.version, "0.4.5");
     }
 
     // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内
@@ -1108,7 +1108,7 @@ test("17. install: mcp_config.json に --root auto が含まれ、旧 nanovec �
 
     const installedMcp = JSON.parse(fs.readFileSync(path.join(destDir, "mcp_config.json"), "utf8"));
     const args = installedMcp?.mcpServers?.["nanovec-code"]?.args || [];
-    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.32", "--root", "auto"]);
+    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.33", "--root", "auto"]);
   } finally {
     fs.rmSync(baseDir, { recursive: true, force: true });
   }
