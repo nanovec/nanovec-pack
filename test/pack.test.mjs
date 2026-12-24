@@ -946,14 +946,14 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.4.9");
+    assert.equal(installedPlugin.version, "0.4.10");
     const installedMcp = JSON.parse(
       fs.readFileSync(path.join(customDest, "mcp_config.json"), "utf8")
     );
     assert.deepEqual(
       installedMcp.mcpServers["nanovec-code"].args,
-      ["-y", "nanovec-mcp@0.9.37", "--root", "auto"],
-      "mcp_config.json should pin nanovec-mcp@0.9.37 with --root auto for auto-root binding"
+      ["-y", "nanovec-mcp@0.9.38", "--root", "auto"],
+      "mcp_config.json should pin nanovec-mcp@0.9.38 with --root auto for auto-root binding"
     );
 
     // 必須ファイル一式が漏れなく配置され、nanovec-executor に編集・コマンド権限と物理隔離が含まれること
@@ -1010,7 +1010,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     const updatedPlugin = JSON.parse(
       fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(updatedPlugin.version, "0.4.9");
+    assert.equal(updatedPlugin.version, "0.4.10");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
@@ -1032,7 +1032,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       const afterFallback = JSON.parse(
         fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
       );
-      assert.equal(afterFallback.version, "0.4.9");
+      assert.equal(afterFallback.version, "0.4.10");
     }
 
     // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内
@@ -1121,7 +1121,7 @@ test("17. install: mcp_config.json に --root auto が含まれ、旧 nanovec �
 
     const installedMcp = JSON.parse(fs.readFileSync(path.join(destDir, "mcp_config.json"), "utf8"));
     const args = installedMcp?.mcpServers?.["nanovec-code"]?.args || [];
-    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.37", "--root", "auto"]);
+    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.38", "--root", "auto"]);
   } finally {
     fs.rmSync(baseDir, { recursive: true, force: true });
   }
@@ -1994,6 +1994,83 @@ test("25. v0.4.9 回帰: pack.mjs と pack-guard-hook.mjs が共通 secret-files
       const guardOk = runCli(["pack-guard", "task-v049-parity", "--file", safeRel, "--root", dir]);
       assert.notEqual(guardOk.status, 4, `pack-guard must not classify "${safeRel}" as secret`);
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(planDir, { recursive: true, force: true });
+  }
+});
+
+test("26. v0.4.10 回帰: pack-guard-hook.mjs は .NANOVEC/ を専用ガードで拒否し、win32/darwin では大文字小文字差のある許可ファイルを照合する", () => {
+  const hookScript = path.join(PROJECT_ROOT, "plugin", "scripts", "pack-guard-hook.mjs");
+  const dir = createSyntheticRepo();
+  initGitRepo(dir);
+  const planDir = makeTempDir("code-pack-v0410-plan-");
+  try {
+    const planPath = writeFile(
+      planDir,
+      "plan.json",
+      JSON.stringify(
+        basePlan({
+          task_id: "task-v0410-case",
+          allowed_edit_files: ["src/math.mjs"],
+        })
+      )
+    );
+    assert.equal(runCli(["pack", planPath, "--root", dir]).status, 0);
+
+    const runHook = (targetPath) =>
+      spawnSync(process.execPath, [hookScript], {
+        cwd: dir,
+        input: JSON.stringify({
+          toolCall: { name: "edit_file", args: { Path: targetPath } },
+          cwd: dir,
+        }),
+        encoding: "utf8",
+      });
+
+    // 1. .NANOVEC/active-pack.json 等の大文字表記も .nanovec/ 専用ガードで拒否されること
+    // （存在しない大文字パスも含め、relPath.toLowerCase() で .nanovec/ 判定が発火する）
+    for (const rel of [
+      ".NANOVEC/active-pack.json",
+      ".NanoVec/packs/task-v0410-case/manifest.json",
+      ".NANOVEC/custom-new.json",
+    ]) {
+      const res = runHook(path.join(dir, rel));
+      assert.equal(res.status, 0);
+      const out = JSON.parse(res.stdout);
+      assert.equal(out.decision, "deny", `${rel} must be denied`);
+      assert.match(out.reason, /under \.nanovec\//, `${rel} must hit .nanovec/ dedicated guard`);
+    }
+
+    // 2. 大文字小文字差のある許可ファイル（SRC/MATH.MJS）の照合
+    // 非存在パス（SRC/NEW_ALLOWED.MJS）でも realpathSync に依存せず比較ロジック自体を検証する
+    const manifestPath = path.join(dir, ".nanovec", "packs", "task-v0410-case", "manifest.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    manifest.plan.allowed_edit_files = ["src/math.mjs", "src/NewAllowed.mjs"];
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
+
+    const caseInsensitiveFs = process.platform === "win32" || process.platform === "darwin";
+    const allowedCaseRes = runHook(path.join(dir, "SRC", "newallowed.mjs"));
+    assert.equal(allowedCaseRes.status, 0);
+    const allowedCaseOut = JSON.parse(allowedCaseRes.stdout);
+    if (caseInsensitiveFs) {
+      assert.deepEqual(
+        allowedCaseOut,
+        {},
+        "win32/darwin must allow case-variant match against allowed_edit_files"
+      );
+    } else {
+      assert.equal(
+        allowedCaseOut.decision,
+        "deny",
+        "case-sensitive OS must reject case-mismatched path"
+      );
+    }
+
+    // 3. 許可外ファイルは大文字表記でも拒否
+    const deniedUpperRes = runHook(path.join(dir, "SRC", "HELPER.MJS"));
+    assert.equal(deniedUpperRes.status, 0);
+    assert.equal(JSON.parse(deniedUpperRes.stdout).decision, "deny");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(planDir, { recursive: true, force: true });

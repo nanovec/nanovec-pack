@@ -211,7 +211,8 @@ function main() {
   }
 
   const { relPath } = resolved;
-  if (relPath === ".nanovec" || relPath.startsWith(".nanovec/")) {
+  const lowerRelPath = relPath.toLowerCase();
+  if (lowerRelPath === ".nanovec" || lowerRelPath.startsWith(".nanovec/")) {
     deny(
       `Blocked by pack-guard (task ${active.taskId}): modifying "${relPath}" under .nanovec/ is forbidden while a pack is active.`
     );
@@ -243,7 +244,12 @@ function main() {
     .filter((p) => typeof p === "string" && p.trim().length > 0)
     .map((p) => normalizePosixRel(p));
 
-  if (normalizedAllowed.includes(relPath)) {
+  const caseInsensitiveFs = process.platform === "win32" || process.platform === "darwin";
+  const isAllowed = caseInsensitiveFs
+    ? normalizedAllowed.some((p) => p.toLowerCase() === lowerRelPath)
+    : normalizedAllowed.includes(relPath);
+
+  if (isAllowed) {
     allow();
     return;
   }
