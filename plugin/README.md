@@ -4,8 +4,8 @@ Antigravity 用の NanoVec Pack プラグインです。計画役・実行役・
 
 中身:
 
-- `.antigravity-plugin/plugin.json` — Antigravity 用プラグインマニフェスト（表示名 `NanoVec Pack`、version `0.4.8`、Pack モード入口を含む `suggestedPrompts`）
-- `mcp_config.json` — `npx -y nanovec-mcp@0.9.36`（auto-root モード、サーバー名 `nanovec-code`、Rattle `.rt` を含む 14 言語対応）
+- `.antigravity-plugin/plugin.json` — Antigravity 用プラグインマニフェスト（表示名 `NanoVec Pack`、version `0.4.9`、Pack モード入口を含む `suggestedPrompts`）
+- `mcp_config.json` — `npx -y nanovec-mcp@0.9.37`（auto-root モード、サーバー名 `nanovec-code`、Rattle `.rt` を含む 14 言語対応）
 - `hooks.json` / `scripts/pack-guard-hook.mjs` — `edit_file` / `write_file` 実行前の `PreToolUse` ガードフック（`.nanovec/active-pack.json` が存在するときのみ、許可外ファイルおよび `.nanovec/` 配下の編集系ツール呼び出しを拒否。なお、シェル実行（`run_command` 等）経由のファイル変更は事前ガードフックの対象外のため、`pack-verify` による事後検証で検知します）
 - `rules/AGENTS.md` — 非対称ルール（旗艦モデル：センサー契約 `local_blind_spots` / `indexed_files_in_scope` ＋ 死角連動 `direct` ルーティング ／ 軽量モデル：物理・手順ガード厳格維持）
 - `skills/nanovec-plan/SKILL.md` — `/nanovec-plan` 計画役スキル
@@ -58,6 +58,6 @@ agy plugin validate --strict plugin
 ## 使い方
 
 1. `/nanovec`（自動モード）または `/nanovec-plan`（計画のみ）からタスクを投げます。
-2. 親（Neon / Carbon）が NanoVec で対象を特定（目安 5〜6 コール、`local_blind_spots.secret_filtered` や高リスク境界ファイルは即 `direct` 分離）し、残りの通常 3〜6 ファイルは原則 1 バッチ（7 ファイル以上のみ 2〜4 バッチ）で `.nanovec/packs/<task_id>/plan.json` を書き、`npx -y nanovec-pack@0.4.8 pack .nanovec/packs/<task_id>/plan.json` で `PACK.md`・`baseline.json`・`.nanovec/active-pack.json` を生成します。
+2. 親（Neon / Carbon）が NanoVec で対象を特定（目安 5〜6 コール、`local_blind_spots.secret_filtered` や高リスク境界ファイルは即 `direct` 分離）し、残りの通常 3〜6 ファイルは原則 1 バッチ（7 ファイル以上のみ 2〜4 バッチ）で `.nanovec/packs/<task_id>/plan.json` を書き、`npx -y nanovec-pack@0.4.9 pack .nanovec/packs/<task_id>/plan.json` で `PACK.md`・`baseline.json`・`.nanovec/active-pack.json` を生成します。
 3. `nanovec-executor`（Helium / Flash）が `PACK.md` と許可ファイルのみを扱って編集・テスト実行までを 1 パスで完走します（MCP 探索とサブエージェント起動は無効化、許可外ファイルや `.nanovec/` に対する編集系ツール呼び出しは `PreToolUse` ガードフックで拒否し、シェル実行等の監視対象外ツールによる変更は `pack-verify` で事後検証します）。不足があれば `NEED_CONTEXT` で最大 2 回まで `pack-expand` を要求します。
-4. 編集後に `npx -y nanovec-pack@0.4.8 pack-verify <task_id>` で `baseline.json` 時点から新たに変化したファイルのみが許可ファイル内か確認します（通過すると `.nanovec/active-pack.json` を自動解除）。`ok: true` かつテスト全合格なら追加の `nanovec-verifier` を起動せず完了報告します。途中終了した場合は `npx -y nanovec-pack@0.4.8 pack-close` でガードを解除できます。
+4. 編集後に `npx -y nanovec-pack@0.4.9 pack-verify <task_id>` で `baseline.json` 時点から新たに変化したファイルのみが許可ファイル内か確認します（通過すると `.nanovec/active-pack.json` を自動解除）。`ok: true` かつテスト全合格なら追加の `nanovec-verifier` を起動せず完了報告します。途中終了した場合は `npx -y nanovec-pack@0.4.9 pack-close` でガードを解除できます。

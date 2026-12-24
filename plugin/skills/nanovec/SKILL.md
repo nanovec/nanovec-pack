@@ -63,7 +63,7 @@ or no actionable target can be determined.
 Write `.nanovec/packs/<task_id>/plan.json` and run:
 
 ```bash
-npx -y nanovec-pack@0.4.8 pack .nanovec/packs/<task_id>/plan.json
+npx -y nanovec-pack@0.4.9 pack .nanovec/packs/<task_id>/plan.json
 ```
 
 This generates `PACK.md`, `manifest.json`, `baseline.json`, and
@@ -90,7 +90,7 @@ If `nanovec-executor` replies `NEED_CONTEXT`, locate the missing symbol's exact
 file and line range via NanoVec, then run:
 
 ```bash
-npx -y nanovec-pack@0.4.8 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+npx -y nanovec-pack@0.4.9 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
 ```
 
 Re-delegate to `nanovec-executor` with the updated PACK (at most 2 expansions
@@ -101,7 +101,7 @@ per batch).
 After `nanovec-executor` finishes, run:
 
 ```bash
-npx -y nanovec-pack@0.4.8 pack-verify <task_id>
+npx -y nanovec-pack@0.4.9 pack-verify <task_id>
 ```
 
 `pack-verify` compares against `baseline.json` so only files changed in this
@@ -113,7 +113,7 @@ batch are checked against `allowed_edit_files` (passing clears
   report completion directly.
 - **If `pack-verify` returns `ok: false` OR tests fail**: Retry
   `nanovec-executor` **at most 1 time** with the exact failure output. If the
-  2nd attempt fails, run `npx -y nanovec-pack@0.4.8 pack-close` if a guard is
+  2nd attempt fails, run `npx -y nanovec-pack@0.4.9 pack-close` if a guard is
   active and finish that batch via parent `direct`.
 
 ## 6. Report to the user

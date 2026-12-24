@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { matchSecretFileReason } from "../plugin/scripts/secret-files.mjs";
 
 export const EXIT_CODES = Object.freeze({
   OK: 0,
@@ -92,33 +93,6 @@ const TASK_ID_RE = /^[A-Za-z0-9_-]+$/;
 const LINES_RE = /^(\d+)-(\d+)$/;
 
 const MAX_EXPANSIONS = 2;
-
-const SECRET_EXTENSIONS = new Set([
-  ".pem",
-  ".key",
-  ".p12",
-  ".pfx",
-  ".jks",
-  ".keystore",
-  ".ppk",
-  ".kdbx",
-]);
-
-const SECRET_EXACT_BASENAMES = new Set([
-  ".env",
-  ".npmrc",
-  ".pypirc",
-  ".netrc",
-  ".htpasswd",
-  ".pgpass",
-  ".dockercfg",
-  ".git-credentials",
-]);
-
-const SECRET_SSH_KEY_RE = /^id_(rsa|dsa|ecdsa|ed25519)(\..+)?$/i;
-const SECRET_DIR_SEGMENTS = new Set([".ssh", ".aws", ".gnupg"]);
-const SECRET_CREDENTIAL_FILE_RE =
-  /^(credentials|secrets?|service[-_]?account[^/]*)\.(json|ya?ml|toml|ini|conf|txt)$/i;
 
 const SECRET_CONTENT_RULES = [
   {
@@ -703,28 +677,9 @@ export function normalizeAndValidateRelPath(rawPath, realRoot, { mustExist = fal
 }
 
 export function assertNotSecretFile(normalizedRelPath) {
-  const segments = normalizedRelPath.split("/");
-  const baseName = segments[segments.length - 1];
-  const lowerBase = baseName.toLowerCase();
-
-  for (const seg of segments.slice(0, -1)) {
-    if (SECRET_DIR_SEGMENTS.has(seg.toLowerCase())) {
-      throw new SecurityError(`Secret directory is forbidden: "${normalizedRelPath}".`);
-    }
-  }
-
-  if (
-    SECRET_EXACT_BASENAMES.has(lowerBase) ||
-    lowerBase.startsWith(".env.") ||
-    SECRET_SSH_KEY_RE.test(baseName) ||
-    SECRET_CREDENTIAL_FILE_RE.test(baseName)
-  ) {
-    throw new SecurityError(`Secret or credential file is forbidden: "${normalizedRelPath}".`);
-  }
-
-  const ext = path.posix.extname(lowerBase);
-  if (SECRET_EXTENSIONS.has(ext)) {
-    throw new SecurityError(`Key or certificate file is forbidden: "${normalizedRelPath}".`);
+  const reason = matchSecretFileReason(normalizedRelPath);
+  if (reason) {
+    throw new SecurityError(`${reason}: "${normalizedRelPath}".`);
   }
 }
 

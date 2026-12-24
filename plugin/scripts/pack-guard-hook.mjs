@@ -1,49 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-
-const SECRET_FILE_BASENAME_PATTERNS = [
-  /^\.env(\..+)?$/i,
-  /^id_rsa(\..+)?$/i,
-  /^id_ed25519(\..+)?$/i,
-  /^id_ecdsa(\..+)?$/i,
-  /^id_dsa(\..+)?$/i,
-  /^credentials(\..+)?$/i,
-  /^secrets?(\..+)?$/i,
-  /^\.npmrc$/i,
-  /^\.pypirc$/i,
-  /^\.netrc$/i,
-];
-
-const SECRET_FILE_EXT_PATTERNS = [
-  /\.pem$/i,
-  /\.key$/i,
-  /\.p12$/i,
-  /\.pfx$/i,
-  /\.jks$/i,
-  /\.keystore$/i,
-  /\.kdbx$/i,
-];
-
-const SECRET_PATH_SEGMENT_PATTERNS = [/^\.ssh$/i, /^\.aws$/i, /^\.gnupg$/i];
-
-function isSecretFile(relPath) {
-  const segments = relPath.split("/");
-  const base = segments[segments.length - 1];
-
-  for (const seg of segments.slice(0, -1)) {
-    if (SECRET_PATH_SEGMENT_PATTERNS.some((re) => re.test(seg))) {
-      return true;
-    }
-  }
-  if (SECRET_FILE_BASENAME_PATTERNS.some((re) => re.test(base))) {
-    return true;
-  }
-  if (SECRET_FILE_EXT_PATTERNS.some((re) => re.test(base))) {
-    return true;
-  }
-  return false;
-}
+import { isSecretFile } from "./secret-files.mjs";
 
 function normalizePosixRel(rawPath) {
   return rawPath.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+/g, "/");

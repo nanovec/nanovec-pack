@@ -946,19 +946,21 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.4.8");
+    assert.equal(installedPlugin.version, "0.4.9");
     const installedMcp = JSON.parse(
       fs.readFileSync(path.join(customDest, "mcp_config.json"), "utf8")
     );
     assert.deepEqual(
       installedMcp.mcpServers["nanovec-code"].args,
-      ["-y", "nanovec-mcp@0.9.36", "--root", "auto"],
-      "mcp_config.json should pin nanovec-mcp@0.9.36 with --root auto for auto-root binding"
+      ["-y", "nanovec-mcp@0.9.37", "--root", "auto"],
+      "mcp_config.json should pin nanovec-mcp@0.9.37 with --root auto for auto-root binding"
     );
 
     // 必須ファイル一式が漏れなく配置され、nanovec-executor に編集・コマンド権限と物理隔離が含まれること
     const expectedRelFiles = [
       "rules/AGENTS.md",
+      "scripts/secret-files.mjs",
+      "scripts/pack-guard-hook.mjs",
       "skills/nanovec/SKILL.md",
       "skills/nanovec-plan/SKILL.md",
       "skills/nanovec-edit/SKILL.md",
@@ -1008,7 +1010,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     const updatedPlugin = JSON.parse(
       fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(updatedPlugin.version, "0.4.8");
+    assert.equal(updatedPlugin.version, "0.4.9");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
@@ -1030,7 +1032,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       const afterFallback = JSON.parse(
         fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
       );
-      assert.equal(afterFallback.version, "0.4.8");
+      assert.equal(afterFallback.version, "0.4.9");
     }
 
     // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内
@@ -1119,7 +1121,7 @@ test("17. install: mcp_config.json に --root auto が含まれ、旧 nanovec �
 
     const installedMcp = JSON.parse(fs.readFileSync(path.join(destDir, "mcp_config.json"), "utf8"));
     const args = installedMcp?.mcpServers?.["nanovec-code"]?.args || [];
-    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.36", "--root", "auto"]);
+    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.37", "--root", "auto"]);
   } finally {
     fs.rmSync(baseDir, { recursive: true, force: true });
   }
@@ -1850,7 +1852,7 @@ test("24. v0.4.8 回帰: hooks.json matcher・全パス引数キー・Java/C# �
       },
       {
         label: "csharp_const",
-        file: "src/Secrets.cs",
+        file: "src/ApiConfig.cs",
         content: '  const string ApiSecret = "S3cr3tCSharpKey99!";\n',
         secret: "S3cr3tCSharpKey99!",
       },
@@ -1901,6 +1903,96 @@ test("24. v0.4.8 回帰: hooks.json matcher・全パス引数キー・Java/C# �
       const pPath = writeFile(planDir, `plan-${c.label}.json`, JSON.stringify(p));
       const res = runCli(["pack", pPath, "--root", dir]);
       assert.equal(res.status, 0, `${c.label}: unexpected failure (${res.stderr})`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(planDir, { recursive: true, force: true });
+  }
+});
+
+test("25. v0.4.9 回帰: pack.mjs と pack-guard-hook.mjs が共通 secret-files.mjs を参照し全シークレット除外対象で一致する", () => {
+  const hookScript = path.join(PROJECT_ROOT, "plugin", "scripts", "pack-guard-hook.mjs");
+  const dir = createSyntheticRepo();
+  initGitRepo(dir);
+  const planDir = makeTempDir("code-pack-v049-plan-");
+  try {
+    // テスト対象パス（pack-guard CLI と PreToolUse Hook の両方で 100% 一致して拒否されること）
+    const secretPaths = [
+      ".docker/config.json",
+      "sub/.docker/config.json",
+      ".dockercfg",
+      ".kube",
+      ".kube/config",
+      ".htpasswd",
+      ".pgpass",
+      ".git-credentials",
+      "service-account.json",
+      "service-account-prod",
+      "config/service_account.yaml",
+      "keys/apple.p8",
+      "keys/putty.ppk",
+      "infra/terraform.tfstate",
+      ".env",
+      ".env.production",
+      ".npmrc",
+      ".pypirc",
+      ".netrc",
+      ".ssh/id_ed25519",
+      ".aws/credentials",
+      ".gnupg/secring.gpg",
+      "credentials.json",
+      "secrets.yaml",
+      "server.pem",
+      "private.key",
+    ];
+
+    // 通常の許可ファイルを1つ作って pack を有効化してから、manifest.json の allowed_edit_files に秘密ファイルを注入
+    const planPath = writeFile(
+      planDir,
+      "plan.json",
+      JSON.stringify(
+        basePlan({
+          task_id: "task-v049-parity",
+          allowed_edit_files: ["src/math.mjs"],
+        })
+      )
+    );
+    const packRes = runCli(["pack", planPath, "--root", dir]);
+    assert.equal(packRes.status, 0, packRes.stderr);
+
+    const manifestPath = path.join(dir, ".nanovec", "packs", "task-v049-parity", "manifest.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    manifest.plan.allowed_edit_files = ["src/math.mjs", ...secretPaths];
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
+
+    for (const rel of secretPaths) {
+      // 1. pack-guard (src/pack.mjs 経由) -> 終了コード 4 (security_error)
+      const guardRes = runCli(["pack-guard", "task-v049-parity", "--file", rel, "--root", dir]);
+      assert.equal(
+        guardRes.status,
+        4,
+        `pack-guard must block "${rel}" with exit 4 (got ${guardRes.status}: ${guardRes.stderr})`
+      );
+      assert.equal(JSON.parse(guardRes.stderr).error, "security_error");
+
+      // 2. pack-guard-hook.mjs (PreToolUse 経由) -> decision: deny
+      const hookRes = spawnSync(process.execPath, [hookScript], {
+        cwd: dir,
+        input: JSON.stringify({
+          toolCall: { name: "write_file", args: { Path: path.join(dir, rel) } },
+          cwd: dir,
+        }),
+        encoding: "utf8",
+      });
+      assert.equal(hookRes.status, 0, `hook must exit 0 for "${rel}"`);
+      const hookOut = JSON.parse(hookRes.stdout);
+      assert.equal(hookOut.decision, "deny", `hook must deny "${rel}"`);
+    }
+
+    // 非秘密ファイル (secret-files.mjs 自体を含む) は誤検知されないこと
+    for (const safeRel of ["src/math.mjs", "plugin/scripts/secret-files.mjs"]) {
+      const guardOk = runCli(["pack-guard", "task-v049-parity", "--file", safeRel, "--root", dir]);
+      assert.notEqual(guardOk.status, 4, `pack-guard must not classify "${safeRel}" as secret`);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
