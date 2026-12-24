@@ -235,7 +235,16 @@ function main() {
     deny("Blocked by pack-guard: missing or invalid toolCall.args while pack is active.");
     return;
   }
-  const rawTarget = args.Path ?? args.path ?? args.TargetFile ?? args.file_path ?? null;
+  const rawTarget =
+    args.Path ??
+    args.path ??
+    args.TargetFile ??
+    args.target_file ??
+    args.file_path ??
+    args.FilePath ??
+    args.filePath ??
+    args.targetFile ??
+    null;
 
   const resolved = resolveTargetRelPath(rawTarget, realRoot);
   if (!resolved || resolved.error) {

@@ -33,7 +33,7 @@ transcribe code bodies manually.
   tokens)**, generate **1 single `plan.json`** and run:
 
   ```bash
-  npx -y nanovec-pack@0.4.7 pack .nanovec/packs/<task_id>/plan.json
+  npx -y nanovec-pack@0.4.8 pack .nanovec/packs/<task_id>/plan.json
   ```
 
   and return `pack_path` immediately.

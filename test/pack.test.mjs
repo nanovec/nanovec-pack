@@ -823,7 +823,10 @@ test("14. plugin/hooks.json と pack-guard-hook.mjs が PreToolUse で許可内�
     fs.readFileSync(path.join(PROJECT_ROOT, "plugin", "hooks.json"), "utf8")
   );
   assert.equal(hooksJson["pack-guard"].enabled, true);
-  assert.equal(hooksJson["pack-guard"].PreToolUse[0].matcher, "edit_file|write_file");
+  assert.equal(
+    hooksJson["pack-guard"].PreToolUse[0].matcher,
+    "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content"
+  );
 
   const hookScript = path.join(PROJECT_ROOT, "plugin", "scripts", "pack-guard-hook.mjs");
   const dir = createSyntheticRepo();
@@ -943,14 +946,14 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.4.7");
+    assert.equal(installedPlugin.version, "0.4.8");
     const installedMcp = JSON.parse(
       fs.readFileSync(path.join(customDest, "mcp_config.json"), "utf8")
     );
     assert.deepEqual(
       installedMcp.mcpServers["nanovec-code"].args,
-      ["-y", "nanovec-mcp@0.9.35", "--root", "auto"],
-      "mcp_config.json should pin nanovec-mcp@0.9.35 with --root auto for auto-root binding"
+      ["-y", "nanovec-mcp@0.9.36", "--root", "auto"],
+      "mcp_config.json should pin nanovec-mcp@0.9.36 with --root auto for auto-root binding"
     );
 
     // 必須ファイル一式が漏れなく配置され、nanovec-executor に編集・コマンド権限と物理隔離が含まれること
@@ -1005,7 +1008,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     const updatedPlugin = JSON.parse(
       fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(updatedPlugin.version, "0.4.7");
+    assert.equal(updatedPlugin.version, "0.4.8");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
@@ -1027,7 +1030,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       const afterFallback = JSON.parse(
         fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
       );
-      assert.equal(afterFallback.version, "0.4.7");
+      assert.equal(afterFallback.version, "0.4.8");
     }
 
     // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内
@@ -1116,7 +1119,7 @@ test("17. install: mcp_config.json に --root auto が含まれ、旧 nanovec �
 
     const installedMcp = JSON.parse(fs.readFileSync(path.join(destDir, "mcp_config.json"), "utf8"));
     const args = installedMcp?.mcpServers?.["nanovec-code"]?.args || [];
-    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.35", "--root", "auto"]);
+    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.36", "--root", "auto"]);
   } finally {
     fs.rmSync(baseDir, { recursive: true, force: true });
   }
@@ -1773,5 +1776,134 @@ test("23. v0.4.7 秘密情報フィルタ強化: NEC IX 3件・!#;入りCLIパ�
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("24. v0.4.8 回帰: hooks.json matcher・全パス引数キー・Java/C# 型付き定数シークレット遮断を検証する", () => {
+  // 1. plugin/hooks.json の PreToolUse matcher が主要編集ツール名を網羅していること
+  const hooksJson = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_ROOT, "plugin", "hooks.json"), "utf8")
+  );
+  const matcherStr = hooksJson?.["pack-guard"]?.PreToolUse?.[0]?.matcher;
+  assert.equal(typeof matcherStr, "string");
+  const matcherRe = new RegExp(`^(?:${matcherStr})$`);
+  for (const toolName of [
+    "edit_file",
+    "write_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+  ]) {
+    assert.equal(matcherRe.test(toolName), true, `hooks.json matcher must match ${toolName}`);
+  }
+
+  // 2. pack-guard-hook.mjs が全パス引数キーを漏れなく抽出して許可/拒否できること
+  const hookScript = path.join(PROJECT_ROOT, "plugin", "scripts", "pack-guard-hook.mjs");
+  const dir = createSyntheticRepo();
+  initGitRepo(dir);
+  const planDir = makeTempDir("code-pack-v048-plan-");
+  try {
+    const planPath = writeFile(
+      planDir,
+      "plan.json",
+      JSON.stringify(basePlan({ task_id: "task-v048-keys", allowed_edit_files: ["src/math.mjs"] }))
+    );
+    assert.equal(runCli(["pack", planPath, "--root", dir]).status, 0);
+
+    const runHook = (toolName, argsObj) =>
+      spawnSync(process.execPath, [hookScript], {
+        cwd: dir,
+        input: JSON.stringify({ toolCall: { name: toolName, args: argsObj }, cwd: dir }),
+        encoding: "utf8",
+      });
+
+    for (const key of [
+      "Path",
+      "path",
+      "TargetFile",
+      "target_file",
+      "file_path",
+      "FilePath",
+      "filePath",
+      "targetFile",
+    ]) {
+      const okRes = runHook("replace_file_content", { [key]: path.join(dir, "src", "math.mjs") });
+      assert.equal(okRes.status, 0);
+      assert.deepEqual(JSON.parse(okRes.stdout), {}, `key "${key}" should allow src/math.mjs`);
+
+      const denyRes = runHook("Edit", { [key]: path.join(dir, "src", "helper.mjs") });
+      assert.equal(denyRes.status, 0);
+      assert.equal(
+        JSON.parse(denyRes.stdout).decision,
+        "deny",
+        `key "${key}" should deny out-of-scope src/helper.mjs`
+      );
+    }
+
+    // 3. Java / C# 型付き定数シークレットの遮断（およびプレースホルダー通過）
+    const blockedCases = [
+      {
+        label: "java_final_const",
+        file: "src/DbConfig.java",
+        content: '  private static final String DB_PASSWORD = "S3cr3tJavaPass99!";\n',
+        secret: "S3cr3tJavaPass99!",
+      },
+      {
+        label: "csharp_const",
+        file: "src/Secrets.cs",
+        content: '  const string ApiSecret = "S3cr3tCSharpKey99!";\n',
+        secret: "S3cr3tCSharpKey99!",
+      },
+      {
+        label: "csharp_internal_verbatim",
+        file: "src/Config.cs",
+        content: '  internal static readonly string? DbPassword => @"S3cr3tCsRaw99!";\n',
+        secret: "S3cr3tCsRaw99!",
+      },
+    ];
+    for (const c of blockedCases) {
+      writeFile(dir, c.file, c.content);
+      const p = basePlan({
+        task_id: `task-v048-${c.label}`,
+        targets: [{ symbol: c.label, file: c.file, lines: "1-1", role: "read", reason: "確認" }],
+      });
+      const pPath = writeFile(planDir, `plan-${c.label}.json`, JSON.stringify(p));
+      const res = runCli(["pack", pPath, "--root", dir]);
+      assert.equal(res.status, 4, `${c.label}: expected exit 4, got ${res.status} (${res.stderr})`);
+      const err = JSON.parse(res.stderr);
+      assert.equal(err.error, "security_error");
+      assert.match(err.message, /rule: code_hardcoded_secret/);
+      assert.equal(res.stderr.includes(c.secret), false, `${c.label}: secret leaked in stderr`);
+      assert.equal(
+        fs.existsSync(path.join(dir, ".nanovec", "packs", `task-v048-${c.label}`, "PACK.md")),
+        false
+      );
+    }
+
+    const okCases = [
+      {
+        label: "java_placeholder",
+        file: "src/Example.java",
+        content: '  private static final String DB_PASSWORD = "YOUR_PASSWORD";\n',
+      },
+      {
+        label: "csharp_placeholder",
+        file: "src/Example.cs",
+        content: '  const string ApiSecret = "YOUR_SECRET";\n',
+      },
+    ];
+    for (const c of okCases) {
+      writeFile(dir, c.file, c.content);
+      const p = basePlan({
+        task_id: `task-v048-${c.label}`,
+        targets: [{ symbol: c.label, file: c.file, lines: "1-1", role: "read", reason: "確認" }],
+      });
+      const pPath = writeFile(planDir, `plan-${c.label}.json`, JSON.stringify(p));
+      const res = runCli(["pack", pPath, "--root", dir]);
+      assert.equal(res.status, 0, `${c.label}: unexpected failure (${res.stderr})`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(planDir, { recursive: true, force: true });
   }
 });

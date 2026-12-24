@@ -287,7 +287,7 @@ const SECRET_KEY_CORE =
   "(?:[a-z0-9_.-]*(?:(?:password|passwd)(?:[_-]?hash)?|passphrase|secret(?:[_-]?id|[_-][a-z0-9_.-]*)?|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|master[_-]?key|auth[_-]?key|(?:auth|token|secret|api[_-]?key)[_-]?header|token(?:[_-][a-z0-9_.-]*)?)|(?:[a-z0-9_.-]+[_-])?(?:pass|pwd))";
 
 const CODE_HARDCODED_SECRET_RE = new RegExp(
-  `^\\s*(?:export\\s+)?(?:(?:const|let|var|final|static|public|private|protected|pub|val|readonly|constexpr|extern|inline|mut)\\s+)*(?:[A-Za-z_][A-Za-z0-9_:<>\\[\\]*&]*\\s+){0,3}[*&]*["']?(${SECRET_KEY_CORE})["']?(?:\\[[0-9]*\\])?(?:(?:\\s*:\\s*[A-Za-z_&*][A-Za-z0-9_:<>.\\[\\]|&*? ]{0,32}?|\\s+[A-Za-z_*][A-Za-z0-9_.*\\[\\]]{0,24})\\s*(?::=|=)|\\s*(?::=|=|:))\\s*(?!=)(["'\`])([^"'\`\\r\\n]{6,})\\2`,
+  `^\\s*(?:export\\s+)?(?:(?:const|let|var|final|static|public|private|protected|internal|pub|val|readonly|constexpr|extern|inline|mut|volatile|transient|sealed|override|virtual|required)\\s+)*(?:[A-Za-z_][A-Za-z0-9_.:<>\\[\\]*&?]*\\s+){0,3}[*&]*["']?(${SECRET_KEY_CORE})["']?(?:\\[[0-9]*\\])?(?:(?:\\s*:\\s*[A-Za-z_&*][A-Za-z0-9_:<>.\\[\\]|&*? ]{0,32}?|\\s+[A-Za-z_*][A-Za-z0-9_.*\\[\\]]{0,24})\\s*(?::=|=)|\\s*(?::=|=>|=|:))\\s*(?!=)@?(["'\`])([^"'\`\\r\\n]{6,})\\2`,
   "i"
 );
 
