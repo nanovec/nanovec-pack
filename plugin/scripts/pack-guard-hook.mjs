@@ -53,12 +53,15 @@ function findActiveManifest(realRoot) {
   const packsDir = path.join(realRoot, ".nanovec", "packs");
 
   const explicitTaskId = process.env.NANOVEC_TASK_ID;
-  if (explicitTaskId && /^[A-Za-z0-9_-]+$/.test(explicitTaskId)) {
-    const candidate = path.join(packsDir, explicitTaskId, "manifest.json");
-    if (fs.existsSync(candidate)) {
-      return { taskId: explicitTaskId, manifestPath: candidate };
+  if (explicitTaskId !== undefined && explicitTaskId !== "") {
+    if (!/^[A-Za-z0-9_-]+$/.test(explicitTaskId)) {
+      return { error: `Invalid NANOVEC_TASK_ID "${explicitTaskId}".` };
     }
-    return null;
+    const candidate = path.join(packsDir, explicitTaskId, "manifest.json");
+    if (!fs.existsSync(candidate)) {
+      return { error: `Active manifest.json not found for NANOVEC_TASK_ID "${explicitTaskId}".` };
+    }
+    return { taskId: explicitTaskId, manifestPath: candidate };
   }
 
   const activePackPath = path.join(realRoot, ".nanovec", "active-pack.json");
@@ -70,25 +73,36 @@ function findActiveManifest(realRoot) {
   try {
     active = JSON.parse(fs.readFileSync(activePackPath, "utf8"));
   } catch {
-    return null;
+    return { error: "Failed to parse .nanovec/active-pack.json while pack guard is active." };
   }
 
   const taskId = active?.task_id;
   if (typeof taskId !== "string" || !/^[A-Za-z0-9_-]+$/.test(taskId)) {
-    return null;
+    return { error: "Invalid or missing task_id in .nanovec/active-pack.json." };
   }
 
   const manifestPath = path.join(packsDir, taskId, "manifest.json");
   if (!fs.existsSync(manifestPath)) {
-    return null;
+    return { error: `Active pack manifest.json not found for task "${taskId}".` };
   }
 
   return { taskId, manifestPath };
 }
 
+function hasActivePackIndicator(dir) {
+  if (process.env.NANOVEC_TASK_ID) return true;
+  if (!dir) return false;
+  try {
+    const real = fs.realpathSync(dir);
+    return fs.existsSync(path.join(real, ".nanovec", "active-pack.json"));
+  } catch {
+    return false;
+  }
+}
+
 function resolveTargetRelPath(rawTarget, realRoot) {
   if (typeof rawTarget !== "string" || rawTarget.trim().length === 0) {
-    return null;
+    return { error: "Missing or empty target path while pack guard is active." };
   }
 
   const absTarget = path.isAbsolute(rawTarget)
@@ -146,11 +160,19 @@ function main() {
   try {
     rawInput = fs.readFileSync(0, "utf8");
   } catch {
+    if (hasActivePackIndicator(process.cwd())) {
+      deny("Blocked by pack-guard: failed to read hook input while pack is active.");
+      return;
+    }
     allow();
     return;
   }
 
   if (!rawInput.trim()) {
+    if (hasActivePackIndicator(process.cwd())) {
+      deny("Blocked by pack-guard: empty hook input while pack is active.");
+      return;
+    }
     allow();
     return;
   }
@@ -159,15 +181,29 @@ function main() {
   try {
     payload = JSON.parse(rawInput);
   } catch {
+    if (hasActivePackIndicator(process.cwd())) {
+      deny("Blocked by pack-guard: malformed JSON hook input while pack is active.");
+      return;
+    }
     allow();
     return;
   }
 
-  const args = payload?.toolCall?.args ?? {};
-  const rawTarget = args.Path ?? args.path ?? args.TargetFile ?? args.file_path ?? null;
-  const cwd = payload?.cwd ?? payload?.workspacePaths?.[0] ?? process.cwd();
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    if (hasActivePackIndicator(process.cwd())) {
+      deny("Blocked by pack-guard: invalid hook payload while pack is active.");
+      return;
+    }
+    allow();
+    return;
+  }
 
-  if (!rawTarget || typeof rawTarget !== "string" || !cwd) {
+  const cwd = payload?.cwd ?? payload?.workspacePaths?.[0] ?? process.cwd();
+  if (!cwd || typeof cwd !== "string") {
+    if (hasActivePackIndicator(process.cwd())) {
+      deny("Blocked by pack-guard: missing workspace cwd while pack is active.");
+      return;
+    }
     allow();
     return;
   }
@@ -176,6 +212,10 @@ function main() {
   try {
     realRoot = fs.realpathSync(cwd);
   } catch {
+    if (hasActivePackIndicator(process.cwd())) {
+      deny(`Blocked by pack-guard: cannot resolve workspace cwd "${cwd}" while pack is active.`);
+      return;
+    }
     allow();
     return;
   }
@@ -185,20 +225,29 @@ function main() {
     allow();
     return;
   }
-
-  const resolved = resolveTargetRelPath(rawTarget, realRoot);
-  if (!resolved) {
-    allow();
+  if (active.error) {
+    deny(`Blocked by pack-guard: ${active.error}`);
     return;
   }
-  if (resolved.error) {
-    deny(`Blocked by pack-guard: ${resolved.error}`);
+
+  const args = payload?.toolCall?.args;
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    deny("Blocked by pack-guard: missing or invalid toolCall.args while pack is active.");
+    return;
+  }
+  const rawTarget = args.Path ?? args.path ?? args.TargetFile ?? args.file_path ?? null;
+
+  const resolved = resolveTargetRelPath(rawTarget, realRoot);
+  if (!resolved || resolved.error) {
+    deny(`Blocked by pack-guard: ${resolved?.error ?? "Invalid target path."}`);
     return;
   }
 
   const { relPath } = resolved;
   if (relPath === ".nanovec" || relPath.startsWith(".nanovec/")) {
-    allow();
+    deny(
+      `Blocked by pack-guard (task ${active.taskId}): modifying "${relPath}" under .nanovec/ is forbidden while a pack is active.`
+    );
     return;
   }
 
@@ -211,13 +260,15 @@ function main() {
   try {
     manifest = JSON.parse(fs.readFileSync(active.manifestPath, "utf8"));
   } catch {
-    allow();
+    deny(`Blocked by pack-guard (task ${active.taskId}): failed to read or parse manifest.json.`);
     return;
   }
 
   const allowedList = manifest?.plan?.allowed_edit_files;
   if (!Array.isArray(allowedList)) {
-    allow();
+    deny(
+      `Blocked by pack-guard (task ${active.taskId}): manifest.json is missing valid plan.allowed_edit_files.`
+    );
     return;
   }
 
@@ -235,4 +286,12 @@ function main() {
   );
 }
 
-main();
+try {
+  main();
+} catch (err) {
+  if (hasActivePackIndicator(process.cwd())) {
+    deny(`Blocked by pack-guard: unexpected internal error (${err?.message ?? "unknown"}).`);
+  } else {
+    allow();
+  }
+}

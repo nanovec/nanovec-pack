@@ -934,7 +934,7 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     assert.equal(fs.existsSync(path.join(expectedWsDest, "mcp_config.json")), true);
 
     const customDest = path.join(customDir, "nanovec-pack");
-    const customRes = runCli(["install", "--target", customDest]);
+    const customRes = runCli(["install", "--target", customDir]);
     assert.equal(customRes.status, 0, customRes.stderr);
     const customOut = JSON.parse(customRes.stdout);
     assert.equal(customOut.ok, true);
@@ -943,14 +943,14 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.4.5");
+    assert.equal(installedPlugin.version, "0.4.6");
     const installedMcp = JSON.parse(
       fs.readFileSync(path.join(customDest, "mcp_config.json"), "utf8")
     );
     assert.deepEqual(
       installedMcp.mcpServers["nanovec-code"].args,
-      ["-y", "nanovec-mcp@0.9.33", "--root", "auto"],
-      "mcp_config.json should pin nanovec-mcp@0.9.33 with --root auto for auto-root binding"
+      ["-y", "nanovec-mcp@0.9.34", "--root", "auto"],
+      "mcp_config.json should pin nanovec-mcp@0.9.34 with --root auto for auto-root binding"
     );
 
     // 必須ファイル一式が漏れなく配置され、nanovec-executor に編集・コマンド権限と物理隔離が含まれること
@@ -992,8 +992,12 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
 
   try {
     // 1. 既存 destDir がある状態での通常再インストール成功
-    writeFile(destDir, ".antigravity-plugin/plugin.json", JSON.stringify({ version: "0.0.1" }));
-    const reinstall = runInstallPlugin({ targetDir: destDir });
+    writeFile(
+      destDir,
+      ".antigravity-plugin/plugin.json",
+      JSON.stringify({ name: "nanovec-pack", version: "0.0.1" })
+    );
+    const reinstall = runInstallPlugin({ targetDir: baseDir });
     assert.equal(reinstall.ok, true);
     assert.equal(reinstall.scope, "custom");
     assert.equal(reinstall.installed_to, destDir);
@@ -1001,11 +1005,15 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     const updatedPlugin = JSON.parse(
       fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(updatedPlugin.version, "0.4.5");
+    assert.equal(updatedPlugin.version, "0.4.6");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
-      writeFile(destDir, ".antigravity-plugin/plugin.json", JSON.stringify({ version: "0.0.0" }));
+      writeFile(
+        destDir,
+        ".antigravity-plugin/plugin.json",
+        JSON.stringify({ name: "nanovec-pack", version: "0.0.0" })
+      );
       fs.rmSync = () => {
         const err = new Error(`mock ${code} on rmSync`);
         err.code = code;
@@ -1013,13 +1021,13 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       };
       fs.cpSync = origCpSync;
 
-      const fallbackRes = runInstallPlugin({ targetDir: destDir });
+      const fallbackRes = runInstallPlugin({ targetDir: baseDir });
       assert.equal(fallbackRes.ok, true);
       assert.equal(fallbackRes.overwritten_in_place, true);
       const afterFallback = JSON.parse(
         fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
       );
-      assert.equal(afterFallback.version, "0.4.5");
+      assert.equal(afterFallback.version, "0.4.6");
     }
 
     // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内
@@ -1036,7 +1044,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       };
 
       assert.throws(
-        () => runInstallPlugin({ targetDir: destDir }),
+        () => runInstallPlugin({ targetDir: baseDir }),
         (err) => {
           assert.ok(err instanceof PackError);
           assert.equal(err.code, "install_locked");
@@ -1058,7 +1066,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       throw err;
     };
     assert.throws(
-      () => runInstallPlugin({ targetDir: destDir }),
+      () => runInstallPlugin({ targetDir: baseDir }),
       (err) => {
         assert.ok(err instanceof PackError);
         assert.equal(err.code, "install_locked");
@@ -1076,7 +1084,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       throw err;
     };
     assert.throws(
-      () => runInstallPlugin({ targetDir: destDir }),
+      () => runInstallPlugin({ targetDir: baseDir }),
       (err) => {
         assert.ok(err instanceof PackError);
         assert.equal(err.code, "install_error");
@@ -1100,7 +1108,7 @@ test("17. install: mcp_config.json に --root auto が含まれ、旧 nanovec �
   const destDir = path.join(baseDir, "nanovec-pack");
   try {
     fs.mkdirSync(legacyDir, { recursive: true });
-    const res = runInstallPlugin({ targetDir: destDir });
+    const res = runInstallPlugin({ targetDir: baseDir });
     assert.equal(res.ok, true);
     assert.ok(Array.isArray(res.warnings) && res.warnings.length === 1);
     assert.match(res.warnings[0], /Legacy "nanovec" plugin detected/);
@@ -1108,7 +1116,7 @@ test("17. install: mcp_config.json に --root auto が含まれ、旧 nanovec �
 
     const installedMcp = JSON.parse(fs.readFileSync(path.join(destDir, "mcp_config.json"), "utf8"));
     const args = installedMcp?.mcpServers?.["nanovec-code"]?.args || [];
-    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.33", "--root", "auto"]);
+    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.34", "--root", "auto"]);
   } finally {
     fs.rmSync(baseDir, { recursive: true, force: true });
   }
@@ -1449,5 +1457,146 @@ test("20. plugin/.antigravity-plugin/plugin.json の JSON 構文と Antigravity 
   for (const kw of manifest.keywords) {
     assert.equal(typeof kw, "string");
     assert.ok(kw.trim().length > 0);
+  }
+});
+
+test("21. H1回帰: install --target . は <target>/nanovec-pack へ配置し既存ダミーファイルを一切削除せず、非プラグイン既存ディレクトリは拒否する", () => {
+  const cliBin = path.join(PROJECT_ROOT, "bin", "pack.mjs");
+  const workDir = makeTempDir("code-pack-h1-dot-");
+  const conflictDir = makeTempDir("code-pack-h1-conflict-");
+  const otherPluginDir = makeTempDir("code-pack-h1-other-");
+  try {
+    // 1. ダミーファイルを置いたディレクトリで install --target . を実行
+    const dummy1 = writeFile(workDir, "dummy.txt", "do not delete me\n");
+    const dummy2 = writeFile(workDir, "nested/keep.txt", "still intact\n");
+    const dotRes = spawnSync(process.execPath, [cliBin, "install", "--target", "."], {
+      cwd: workDir,
+      encoding: "utf8",
+    });
+    assert.equal(dotRes.status, 0, dotRes.stderr);
+    const dotOut = JSON.parse(dotRes.stdout);
+    assert.equal(dotOut.ok, true);
+    assert.equal(dotOut.installed_to, path.join(workDir, "nanovec-pack"));
+    assert.equal(fs.existsSync(dummy1), true, "dummy.txt must survive install --target .");
+    assert.equal(fs.readFileSync(dummy1, "utf8"), "do not delete me\n");
+    assert.equal(fs.existsSync(dummy2), true, "nested/keep.txt must survive install --target .");
+    assert.equal(fs.readFileSync(dummy2, "utf8"), "still intact\n");
+    assert.equal(
+      fs.existsSync(path.join(workDir, "nanovec-pack", ".antigravity-plugin", "plugin.json")),
+      true
+    );
+
+    // 2. 配置先 <target>/nanovec-pack にユーザー独自ファイルがある場合は削除せずエラー拒否 (終了コード4)
+    const userFile = writeFile(conflictDir, "nanovec-pack/user-data.txt", "precious\n");
+    const conflictRes = spawnSync(process.execPath, [cliBin, "install", "--target", "."], {
+      cwd: conflictDir,
+      encoding: "utf8",
+    });
+    assert.equal(conflictRes.status, 4);
+    assert.equal(JSON.parse(conflictRes.stderr).error, "security_error");
+    assert.equal(fs.existsSync(userFile), true, "user-data.txt must not be deleted on rejection");
+    assert.equal(fs.readFileSync(userFile, "utf8"), "precious\n");
+
+    // 3. 配置先 <target>/nanovec-pack が別プラグインの場合も削除せずエラー拒否 (終了コード4)
+    const otherManifest = writeFile(
+      otherPluginDir,
+      "nanovec-pack/plugin.json",
+      JSON.stringify({ name: "other-plugin", version: "1.0.0" })
+    );
+    const otherRes = spawnSync(process.execPath, [cliBin, "install", "--target", "."], {
+      cwd: otherPluginDir,
+      encoding: "utf8",
+    });
+    assert.equal(otherRes.status, 4);
+    assert.equal(JSON.parse(otherRes.stderr).error, "security_error");
+    assert.equal(fs.existsSync(otherManifest), true, "other-plugin manifest must not be deleted");
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+    fs.rmSync(conflictDir, { recursive: true, force: true });
+    fs.rmSync(otherPluginDir, { recursive: true, force: true });
+  }
+});
+
+test("22. M5回帰: pack-guard-hook.mjs は .nanovec/ 自己書き換えを拒否し、pack 有効時の不正入力・破損マニフェストで fail-closed となる", () => {
+  const hookScript = path.join(PROJECT_ROOT, "plugin", "scripts", "pack-guard-hook.mjs");
+  const dir = createSyntheticRepo();
+  initGitRepo(dir);
+  const planDir = makeTempDir("code-pack-m5-plan-");
+  try {
+    const runRawHook = (rawInput, cwd = dir) =>
+      spawnSync(process.execPath, [hookScript], {
+        cwd,
+        input: rawInput,
+        encoding: "utf8",
+      });
+    const runHook = (payload) => runRawHook(JSON.stringify(payload), dir);
+
+    const planPath = writeFile(
+      planDir,
+      "plan.json",
+      JSON.stringify(basePlan({ task_id: "task-m5", allowed_edit_files: ["src/math.mjs"] }))
+    );
+    assert.equal(runCli(["pack", planPath, "--root", dir]).status, 0);
+
+    // 1. .nanovec/ 配下の自己書き換えはすべて deny
+    for (const rel of [
+      ".nanovec/active-pack.json",
+      ".nanovec/packs/task-m5/manifest.json",
+      ".nanovec/packs/task-m5/baseline.json",
+    ]) {
+      const res = runHook({
+        toolCall: { name: "write_file", args: { Path: path.join(dir, rel) } },
+        cwd: dir,
+      });
+      assert.equal(res.status, 0);
+      const out = JSON.parse(res.stdout);
+      assert.equal(out.decision, "deny", `${rel} must be denied while pack is active`);
+    }
+
+    // 2. pack 有効中の不正 JSON / 空入力 / Path 欠落は fail-closed (deny)
+    for (const badInput of ["{not-json", "   "]) {
+      const res = runRawHook(badInput, dir);
+      assert.equal(res.status, 0);
+      assert.equal(JSON.parse(res.stdout).decision, "deny");
+    }
+    const missingPathRes = runHook({
+      toolCall: { name: "edit_file", args: {} },
+      cwd: dir,
+    });
+    assert.equal(missingPathRes.status, 0);
+    assert.equal(JSON.parse(missingPathRes.stdout).decision, "deny");
+
+    // 3. 壊れた manifest.json は fail-closed (deny)
+    const manifestPath = path.join(dir, ".nanovec", "packs", "task-m5", "manifest.json");
+    const origManifest = fs.readFileSync(manifestPath, "utf8");
+    fs.writeFileSync(manifestPath, "{broken-json", "utf8");
+    const corruptManifestRes = runHook({
+      toolCall: { name: "edit_file", args: { Path: path.join(dir, "src", "math.mjs") } },
+      cwd: dir,
+    });
+    assert.equal(corruptManifestRes.status, 0);
+    assert.equal(JSON.parse(corruptManifestRes.stdout).decision, "deny");
+
+    fs.writeFileSync(manifestPath, JSON.stringify({ plan: {} }), "utf8");
+    const missingAllowedRes = runHook({
+      toolCall: { name: "edit_file", args: { Path: path.join(dir, "src", "math.mjs") } },
+      cwd: dir,
+    });
+    assert.equal(missingAllowedRes.status, 0);
+    assert.equal(JSON.parse(missingAllowedRes.stdout).decision, "deny");
+    fs.writeFileSync(manifestPath, origManifest, "utf8");
+
+    // 4. 壊れた active-pack.json も fail-closed (deny)
+    const activePackPath = path.join(dir, ".nanovec", "active-pack.json");
+    fs.writeFileSync(activePackPath, "{broken-active", "utf8");
+    const corruptActiveRes = runHook({
+      toolCall: { name: "edit_file", args: { Path: path.join(dir, "src", "math.mjs") } },
+      cwd: dir,
+    });
+    assert.equal(corruptActiveRes.status, 0);
+    assert.equal(JSON.parse(corruptActiveRes.stdout).decision, "deny");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(planDir, { recursive: true, force: true });
   }
 });

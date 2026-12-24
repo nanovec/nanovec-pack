@@ -1449,6 +1449,65 @@ export function runPackClose({ taskId, rootDir = process.cwd() } = {}) {
   };
 }
 
+const KNOWN_PLUGIN_TOP_LEVEL_ENTRIES = new Set([
+  ".antigravity-plugin",
+  "plugin.json",
+  "mcp_config.json",
+  "hooks.json",
+  "README.md",
+  "agents",
+  "assets",
+  "rules",
+  "scripts",
+  "skills",
+]);
+
+function assertSafeInstallDestination(destDir) {
+  let stat;
+  try {
+    stat = fs.lstatSync(destDir);
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return;
+    }
+    throw err;
+  }
+
+  if (!stat.isDirectory()) {
+    throw new SecurityError(`Refusing to overwrite non-directory path at "${destDir}".`);
+  }
+
+  const entries = fs.readdirSync(destDir);
+  if (entries.length === 0) {
+    return;
+  }
+
+  const manifestCandidates = [
+    path.join(destDir, ".antigravity-plugin", "plugin.json"),
+    path.join(destDir, "plugin.json"),
+  ];
+  let isNanovecManifest = false;
+  for (const candidate of manifestCandidates) {
+    if (!fs.existsSync(candidate)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidate, "utf8"));
+      if (parsed && parsed.name === "nanovec-pack") {
+        isNanovecManifest = true;
+        break;
+      }
+    } catch {
+      // Unreadable or non-JSON manifest is treated as non-nanovec-pack.
+    }
+  }
+
+  const unexpectedEntries = entries.filter((name) => !KNOWN_PLUGIN_TOP_LEVEL_ENTRIES.has(name));
+  if (!isNanovecManifest || unexpectedEntries.length > 0) {
+    throw new SecurityError(
+      `Refusing to overwrite non-empty directory "${destDir}" because it contains non-plugin files or is not an existing nanovec-pack installation.`
+    );
+  }
+}
+
 export function runInstallPlugin({ workspace = false, rootDir = process.cwd(), targetDir } = {}) {
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const pluginSrcDir = path.resolve(__dirname, "..", "plugin");
@@ -1466,7 +1525,8 @@ export function runInstallPlugin({ workspace = false, rootDir = process.cwd(), t
       throw new UsageError("--target requires a non-empty directory path.");
     }
     scope = "custom";
-    destDir = path.resolve(targetDir);
+    const resolvedTarget = path.resolve(targetDir);
+    destDir = path.join(resolvedTarget, "nanovec-pack");
   } else if (workspace) {
     scope = "workspace";
     destDir = path.join(path.resolve(rootDir), ".agents", "plugins", "nanovec-pack");
@@ -1479,9 +1539,11 @@ export function runInstallPlugin({ workspace = false, rootDir = process.cwd(), t
   if (destDir === parsedRoot || destDir === path.resolve(os.homedir())) {
     throw new SecurityError(`Refusing to install plugin directly into "${destDir}".`);
   }
-  if (path.resolve(destDir) === pluginSrcDir) {
-    throw new UsageError("Target directory cannot be the bundled plugin source directory.");
+  if (path.resolve(destDir) === pluginSrcDir || isInsideRoot(pluginSrcDir, path.resolve(destDir))) {
+    throw new UsageError("Target directory cannot be inside the bundled plugin source directory.");
   }
+
+  assertSafeInstallDestination(destDir);
 
   const INSTALL_RM_FALLBACK_CODES = new Set(["EBUSY", "EPERM", "ENOTEMPTY", "EACCES"]);
   const INSTALL_LOCK_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
