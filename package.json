@@ -1,6 +1,6 @@
 {
   "name": "nanovec-pack",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "description": "Deterministic context pack CLI and agent plugin for NanoVec Pack mode \u2014 extract exact line ranges, enforce token budgets and secret checks, and verify edits locally with zero dependencies.",
   "type": "module",
   "license": "MIT",

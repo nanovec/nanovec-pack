@@ -152,6 +152,255 @@ const SECRET_CONTENT_RULES = [
   },
 ];
 
+const PLACEHOLDER_VALUE_RE =
+  /(your[_-]?|example|changeme|placeholder|replace[_-]?me|dummy|sample|test[_-]?key|xxxx|^\*+$|^<.+>$|\$\{|\{\{|process\.env|os\.environ|os\.getenv)/i;
+
+const NON_SECRET_LITERALS = new Set([
+  "true",
+  "false",
+  "null",
+  "none",
+  "disabled",
+  "enabled",
+  "required",
+  "optional",
+  "password",
+  "passwd",
+  "passphrase",
+  "pass",
+  "pwd",
+  "secret",
+  "token",
+  "apikey",
+  "api_key",
+  "string",
+  "integer",
+  "boolean",
+  "undefined",
+  "default",
+  "bearer",
+  "basic",
+  "oauth2",
+  "anonymous",
+  "login",
+  "local",
+  "radius",
+  "tacacs",
+  "public",
+  "private",
+]);
+
+// Extension-agnostic network device CLI patterns (NEC IX / Cisco IOS / Yamaha RTX / Juniper / VyOS)
+const NETWORK_CLI_SECRET_RULES = [
+  {
+    name: "network_cli_password",
+    regex:
+      /^\s*(?:set\s+)?(?:[a-z0-9_./-]+\s+){0,4}password\s+(?:plain|cipher|encrypted|md5|sha\d*|0|5|7|8|9)\s+(\S{4,})/i,
+  },
+  {
+    name: "nec_ix_auth_password",
+    regex: /^\s*authentication\s+password\s+\S+\s+(\S{4,})/i,
+  },
+  {
+    name: "nec_ix_ike_policy_key",
+    regex:
+      /^\s*(?:ipsec\s+)?ike(?:v2)?\s+policy\b.*?\bkey\s+(?:(?:char|text|encrypted|hex|ascii|plain|cipher)\s+)?(\S{4,})/i,
+  },
+  {
+    name: "network_cli_ike_psk",
+    regex:
+      /^\s*(?:ipsec\s+)?ike(?:v2)?\s+(?:pre-?shared-?key|preshared-?key|authentication\s+psk)\b.*?\b(?:(?:key\s+)?(?:char|text|encrypted|hex|ascii|plain|cipher)|key(?!\s+(?:char|text|encrypted|hex|ascii|plain|cipher)\b))\s+(\S{4,})/i,
+  },
+  {
+    name: "network_cli_preshared_key",
+    regex:
+      /^\s*(?:pre-?shared-?key|preshared-?key)\s+(?:(?:text|key|ascii|hex|plain|cipher|encrypted)\s+)?(\S{4,})/i,
+  },
+  {
+    name: "network_cli_enable_secret",
+    regex:
+      /^\s*enable\s+(?:secret|password)\s+(?:(?:0|5|7|8|9|plain|cipher|encrypted|level\s+\d+)\s+)*(\S{4,})/i,
+  },
+  {
+    name: "network_cli_username_secret",
+    regex:
+      /^\s*username\s+\S+\s+.*?\b(?:secret|password)\s+(?:(?:0|5|7|8|9|plain|cipher|encrypted)\s+)*(\S{4,})/i,
+  },
+  {
+    name: "yamaha_rtx_admin_password",
+    regex: /^\s*(?:administrator|login)\s+password\s+(\S{4,})/i,
+  },
+  {
+    name: "yamaha_rtx_pp_auth",
+    regex: /^\s*pp\s+auth\s+username\s+\S+\s+(\S{4,})/i,
+  },
+  {
+    name: "network_cli_isakmp_key",
+    regex: /^\s*crypto\s+isakmp\s+key\s+(?:(?:0|6|7)\s+)?(\S{4,})/i,
+  },
+  {
+    name: "nec_ix_radius_host_key",
+    regex:
+      /^\s*radius\s+host\s+\S+.*?\bkey\s+(?:(?:char|text|encrypted|hex|ascii|plain|cipher|0|6|7)\s+)?(\S{4,})/i,
+  },
+  {
+    name: "network_cli_aaa_key",
+    regex:
+      /^\s*(?:radius-server|tacacs-server)\b.*?\bkey\s+(?:(?:0|6|7|plain|cipher|encrypted)\s+)?(\S{4,})/i,
+  },
+  {
+    name: "network_cli_ppp_password",
+    regex:
+      /^\s*ppp\s+(?:chap|pap)\s+(?:sent-username\s+\S+\s+)?password\s+(?:(?:0|7|plain|cipher|encrypted)\s+)?(\S{4,})/i,
+  },
+  {
+    name: "network_cli_bgp_neighbor_password",
+    regex: /^\s*neighbor\s+\S+\s+password\s+(?:(?:0|7)\s+)?(\S{4,})/i,
+  },
+  {
+    name: "network_cli_ospf_auth",
+    regex:
+      /^\s*ip\s+ospf\s+(?:authentication-key\s+(?:(?:0|7)\s+)?|message-digest-key\s+\d+\s+md5\s+(?:(?:0|7)\s+)?)(\S{4,})/i,
+  },
+  {
+    name: "network_cli_ospf_virtual_link",
+    regex:
+      /^\s*(?:area\s+\S+\s+)?virtual-link\s+\S+.*?\b(?:authentication-key\s+(?:(?:0|7)\s+)?|message-digest-key\s+\d+\s+md5\s+(?:(?:0|7)\s+)?)(\S{4,})/i,
+  },
+  {
+    name: "network_cli_key_string",
+    regex: /^\s*key-string\s+(?:(?:0|7)\s+)?(\S{4,})/i,
+  },
+  {
+    name: "network_cli_hsrp_auth",
+    regex:
+      /^\s*standby\s+\d+\s+authentication\s+(?:(?:md5\s+key-string|text)\s+)?(?:(?:0|7)\s+)?(\S{4,})/i,
+  },
+  {
+    name: "network_cli_junos_vyos_secret",
+    regex:
+      /^\s*(?:set\s+.*?\s+)?(?:encrypted-password|plaintext-password|pre-shared-secret|authentication-key)\s+["']?([^\s"']{4,})["']?;?/i,
+  },
+];
+
+const SECRET_KEY_CORE =
+  "(?:[a-z0-9_.-]*(?:(?:password|passwd)(?:[_-]?hash)?|passphrase|secret(?:[_-]?id|[_-][a-z0-9_.-]*)?|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|master[_-]?key|auth[_-]?key|(?:auth|token|secret|api[_-]?key)[_-]?header|token(?:[_-][a-z0-9_.-]*)?)|(?:[a-z0-9_.-]+[_-])?(?:pass|pwd))";
+
+const CODE_HARDCODED_SECRET_RE = new RegExp(
+  `^\\s*(?:export\\s+)?(?:(?:const|let|var|final|static|public|private|protected|pub|val|readonly|constexpr|extern|inline|mut)\\s+)*(?:[A-Za-z_][A-Za-z0-9_:<>\\[\\]*&]*\\s+){0,3}[*&]*["']?(${SECRET_KEY_CORE})["']?(?:\\[[0-9]*\\])?(?:(?:\\s*:\\s*[A-Za-z_&*][A-Za-z0-9_:<>.\\[\\]|&*? ]{0,32}?|\\s+[A-Za-z_*][A-Za-z0-9_.*\\[\\]]{0,24})\\s*(?::=|=)|\\s*(?::=|=|:))\\s*(?!=)(["'\`])([^"'\`\\r\\n]{6,})\\2`,
+  "i"
+);
+
+const SCRIPT_SECRET_ASSIGN_RE = new RegExp(
+  `^\\s*(?:export\\s+|\\$)?["']?(${SECRET_KEY_CORE})["']?(?:\\s*:\\s*[A-Za-z_][A-Za-z0-9_.\\[\\]| ]{0,32}?\\s*=|\\s*(?:[:?+]?=|:))\\s*(?!=)(?:(["'])([^"'\\r\\n]{6,})\\2|([^\\s#;,$"'()[\\]{}]{6,}))`,
+  "i"
+);
+
+const SQL_SECRET_PASSWORD_RE =
+  /\b(?:IDENTIFIED\s+BY|WITH\s+(?:ENCRYPTED\s+)?PASSWORD|SET\s+PASSWORD\s*(?:FOR\s+\S+\s*)?=)\s*(['"])([^'"\r\n]{6,})\1/i;
+
+const DOC_SECRET_ASSIGN_RE =
+  /^\s*(?:[-*]\s+)?(?:\*{1,2}|`)?(password|passwd|passphrase|パスワード|暗証番号)(?:\*{1,2}|`)?\s*[:=：]\s*(?:["'`]([^"'`\r\n]{6,})["'`]|([^\s"'`,;()[\]{}]{6,}))/i;
+
+const SCRIPT_SECRET_EXTS = new Set([".sh", ".bash", ".zsh", ".ps1", ".py", ".rb", ".php", ".envrc"]);
+const CODE_SECRET_EXTS = new Set([
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".jsx",
+  ".ts",
+  ".tsx",
+  ".go",
+  ".rs",
+  ".rt",
+  ".java",
+  ".cs",
+  ".kt",
+  ".kts",
+  ".swift",
+  ".c",
+  ".h",
+  ".cpp",
+]);
+const DOC_SECRET_EXTS = new Set([".md", ".markdown", ".mdx", ".txt", ".rst"]);
+const SQL_SECRET_EXTS = new Set([".sql"]);
+
+const BENIGN_KEY_SUFFIX_RE =
+  /(?:(?:^|[_.-])(?:label|hint|message|msg|placeholder|title|error|help|desc|description|text|prompt|field|column|header|env|var|file|path|url|uri|type|format|mode|policy|rules?|min|max|length|regex|regexp?|pattern|strings?|chars?|charset|alphabet|prefix|suffix|realm|scheme|scopes?|matcher|validator|parser|extractor|encoding|algorithm|alg|required|optional|enabled|disabled|header_name|name|ref|id)|[a-z](?:Header|Url|Uri|Path|Env|Var|Name|Ref|Hint|Label|Title|Msg|Message|Desc|Description|Text|Prompt|Error|Help|Placeholder|Type|Format|Mode|Policy|Rules?|Min|Max|Length|Regex|Regexp?|Pattern|Strings?|Chars?|Charset|Alphabet|Prefix|Suffix|Realm|Scheme|Scopes?|Matcher|Validator|Parser|Extractor|Encoding|Algorithm|Alg|Required|Optional|Enabled|Disabled|Id))$/;
+
+function isBenignSecretCandidate(keyName, rawVal) {
+  const val = String(rawVal || "").trim();
+  if (!val) return true;
+  if (NON_SECRET_LITERALS.has(val.toLowerCase())) return true;
+  if (PLACEHOLDER_VALUE_RE.test(val)) return true;
+  if (keyName) {
+    const keyStr = String(keyName);
+    if (BENIGN_KEY_SUFFIX_RE.test(keyStr)) return true;
+    const lowKey = keyStr.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const cleanVal = val.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (lowKey && cleanVal === lowKey) return true;
+  }
+  return false;
+}
+
+function detectSecretRule(line, normalizedRelPath) {
+  for (const rule of SECRET_CONTENT_RULES) {
+    if (rule.regex.test(line)) {
+      return rule.name;
+    }
+  }
+
+  for (const rule of NETWORK_CLI_SECRET_RULES) {
+    const m = rule.regex.exec(line);
+    if (m && !isBenignSecretCandidate("", m[1])) {
+      return rule.name;
+    }
+  }
+
+  const ext = path.posix.extname(String(normalizedRelPath || "").toLowerCase());
+
+  if (SQL_SECRET_EXTS.has(ext) || SQL_SECRET_PASSWORD_RE.test(line)) {
+    const m = SQL_SECRET_PASSWORD_RE.exec(line);
+    if (m && !isBenignSecretCandidate("password", m[2])) {
+      return "sql_secret_password";
+    }
+  }
+
+  if (DOC_SECRET_EXTS.has(ext)) {
+    const m = DOC_SECRET_ASSIGN_RE.exec(line);
+    if (m) {
+      const val = m[2] ?? m[3] ?? "";
+      if (!isBenignSecretCandidate(m[1], val)) {
+        return "doc_secret_assignment";
+      }
+    }
+  }
+
+  if (SCRIPT_SECRET_EXTS.has(ext)) {
+    const m = SCRIPT_SECRET_ASSIGN_RE.exec(line);
+    if (m) {
+      const key = m[1];
+      const val = m[3] ?? m[4] ?? "";
+      if (!isBenignSecretCandidate(key, val)) {
+        return "script_secret_assignment";
+      }
+    }
+  }
+
+  if (CODE_SECRET_EXTS.has(ext)) {
+    const m = CODE_HARDCODED_SECRET_RE.exec(line);
+    if (m) {
+      const key = m[1];
+      const val = m[3] ?? "";
+      if (!isBenignSecretCandidate(key, val)) {
+        return "code_hardcoded_secret";
+      }
+    }
+  }
+
+  return null;
+}
+
 const EXT_TO_LANG = Object.freeze({
   ".mjs": "js",
   ".cjs": "js",
@@ -481,13 +730,11 @@ export function assertNotSecretFile(normalizedRelPath) {
 
 export function assertNoSecretContent(extractedLines, startLine, normalizedRelPath) {
   for (let i = 0; i < extractedLines.length; i += 1) {
-    const line = extractedLines[i];
-    for (const rule of SECRET_CONTENT_RULES) {
-      if (rule.regex.test(line)) {
-        throw new SecurityError(
-          `Secret-like content detected in "${normalizedRelPath}" at line ${startLine + i} (rule: ${rule.name}). Value omitted.`
-        );
-      }
+    const ruleName = detectSecretRule(extractedLines[i], normalizedRelPath);
+    if (ruleName) {
+      throw new SecurityError(
+        `Secret-like content detected in "${normalizedRelPath}" at line ${startLine + i} (rule: ${ruleName}). Value omitted.`
+      );
     }
   }
 }

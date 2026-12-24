@@ -943,14 +943,14 @@ test("15. install: 1コマンドで同梱 plugin/ を --workspace および --ta
     const installedPlugin = JSON.parse(
       fs.readFileSync(path.join(customDest, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(installedPlugin.version, "0.4.6");
+    assert.equal(installedPlugin.version, "0.4.7");
     const installedMcp = JSON.parse(
       fs.readFileSync(path.join(customDest, "mcp_config.json"), "utf8")
     );
     assert.deepEqual(
       installedMcp.mcpServers["nanovec-code"].args,
-      ["-y", "nanovec-mcp@0.9.34", "--root", "auto"],
-      "mcp_config.json should pin nanovec-mcp@0.9.34 with --root auto for auto-root binding"
+      ["-y", "nanovec-mcp@0.9.35", "--root", "auto"],
+      "mcp_config.json should pin nanovec-mcp@0.9.35 with --root auto for auto-root binding"
     );
 
     // 必須ファイル一式が漏れなく配置され、nanovec-executor に編集・コマンド権限と物理隔離が含まれること
@@ -1005,7 +1005,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
     const updatedPlugin = JSON.parse(
       fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
     );
-    assert.equal(updatedPlugin.version, "0.4.6");
+    assert.equal(updatedPlugin.version, "0.4.7");
 
     // 2. fs.rmSync が EBUSY / EPERM を投げてもインプレース上書きで ok: true
     for (const code of ["EBUSY", "EPERM"]) {
@@ -1027,7 +1027,7 @@ test("16. install: 既存destDir再インストールが成功し、EBUSY/EPERM�
       const afterFallback = JSON.parse(
         fs.readFileSync(path.join(destDir, ".antigravity-plugin", "plugin.json"), "utf8")
       );
-      assert.equal(afterFallback.version, "0.4.6");
+      assert.equal(afterFallback.version, "0.4.7");
     }
 
     // 3. 上書き自体 (cpSync) も EBUSY / EPERM で失敗 -> install_locked + 対処案内
@@ -1116,7 +1116,7 @@ test("17. install: mcp_config.json に --root auto が含まれ、旧 nanovec �
 
     const installedMcp = JSON.parse(fs.readFileSync(path.join(destDir, "mcp_config.json"), "utf8"));
     const args = installedMcp?.mcpServers?.["nanovec-code"]?.args || [];
-    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.34", "--root", "auto"]);
+    assert.deepEqual(args, ["-y", "nanovec-mcp@0.9.35", "--root", "auto"]);
   } finally {
     fs.rmSync(baseDir, { recursive: true, force: true });
   }
@@ -1598,5 +1598,180 @@ test("22. M5回帰: pack-guard-hook.mjs は .nanovec/ 自己書き換えを拒�
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(planDir, { recursive: true, force: true });
+  }
+});
+
+test("23. v0.4.7 秘密情報フィルタ強化: NEC IX 3件・!#;入りCLIパスワード・TS DB_PASSWORD 2件・多言語/SQL/MD秘密が遮断されプレースホルダーは通過する", () => {
+  const dir = createSyntheticRepo();
+  try {
+    const blockedCases = [
+      // NEC IX コンフィグ 3 件
+      {
+        label: "ix_ike",
+        file: "configs/r1.cfg",
+        content: "ike policy site1 peer 198.51.100.1 key char Xy9zK2mP7q\n",
+        secret: "Xy9zK2mP7q",
+        expectedRule: "nec_ix_ike_policy_key",
+      },
+      {
+        label: "ix_radius",
+        file: "configs/r2.cfg",
+        content: "radius host 192.0.2.10 key char Qw8eR4tY6u\n",
+        secret: "Qw8eR4tY6u",
+        expectedRule: "nec_ix_radius_host_key",
+      },
+      {
+        label: "ix_auth",
+        file: "configs/r3.cfg",
+        content: "authentication password user@isp !a#b;c99\n",
+        secret: "!a#b;c99",
+        expectedRule: "nec_ix_auth_password",
+      },
+      // !#; 入り CLI パスワード
+      {
+        label: "cli_enable_bang",
+        file: "configs/r4.cfg",
+        content: "enable secret 0 !#;SecPass99\n",
+        secret: "!#;SecPass99",
+        expectedRule: "network_cli_enable_secret",
+      },
+      {
+        label: "cli_ospf_vlink",
+        file: "configs/r5.cfg",
+        content: "area 1 virtual-link 10.0.0.1 message-digest-key 1 md5 ;!Ospf#Key99\n",
+        secret: ";!Ospf#Key99",
+        expectedRule: "network_cli_ospf_virtual_link",
+      },
+      // TS の DB_PASSWORD 2 件
+      {
+        label: "ts_db_password_plain",
+        file: "src/db1.ts",
+        content: 'export const DB_PASSWORD = "FakeTsDbPass99!";\n',
+        secret: "FakeTsDbPass99!",
+        expectedRule: "code_hardcoded_secret",
+      },
+      {
+        label: "ts_db_password_typed",
+        file: "src/db2.ts",
+        content: 'export const DB_PASSWORD: string = "TypedTsDbPass88!";\n',
+        secret: "TypedTsDbPass88!",
+        expectedRule: "code_hardcoded_secret",
+      },
+      // Py / Go / Rust / PHP / PowerShell / SQL / Markdown
+      {
+        label: "py_typed",
+        file: "app/config.py",
+        content: 'password: str = "S3cr3tPyPass99!"\n',
+        secret: "S3cr3tPyPass99!",
+        expectedRule: "script_secret_assignment",
+      },
+      {
+        label: "go_typed",
+        file: "pkg/db.go",
+        content: 'var dbPassword string = "S3cr3tGoPass99!"\n',
+        secret: "S3cr3tGoPass99!",
+        expectedRule: "code_hardcoded_secret",
+      },
+      {
+        label: "rs_typed",
+        file: "src/db.rs",
+        content: 'const DB_PASSWORD: &str = "S3cr3tRsPass99!";\n',
+        secret: "S3cr3tRsPass99!",
+        expectedRule: "code_hardcoded_secret",
+      },
+      {
+        label: "php_var",
+        file: "config.php",
+        content: '$db_password = "S3cr3tPhpPass99!";\n',
+        secret: "S3cr3tPhpPass99!",
+        expectedRule: "script_secret_assignment",
+      },
+      {
+        label: "ps1_var",
+        file: "deploy.ps1",
+        content: '$api_token = "S3cr3tPs1Tok99!"\n',
+        secret: "S3cr3tPs1Tok99!",
+        expectedRule: "script_secret_assignment",
+      },
+      {
+        label: "sql_identified_by",
+        file: "init.sql",
+        content: "CREATE USER 'app'@'%' IDENTIFIED BY 'S3cr3tSql99!';\n",
+        secret: "S3cr3tSql99!",
+        expectedRule: "sql_secret_password",
+      },
+      {
+        label: "md_en",
+        file: "runbook-en.md",
+        content: "# Ops\npassword: S3cr3tDoc99!\n",
+        secret: "S3cr3tDoc99!",
+        expectedRule: "doc_secret_assignment",
+      },
+      {
+        label: "md_ja",
+        file: "runbook-ja.md",
+        content: "# 手順書\n- **パスワード**: S3cr3tJp99!\n",
+        secret: "S3cr3tJp99!",
+        expectedRule: "doc_secret_assignment",
+      },
+    ];
+
+    for (const c of blockedCases) {
+      writeFile(dir, c.file, c.content);
+      const lineCount = c.content.trimEnd().split("\n").length;
+      const plan = basePlan({
+        task_id: `task-sec-${c.label}`,
+        targets: [
+          { symbol: c.label, file: c.file, lines: `1-${lineCount}`, role: "read", reason: "確認" },
+        ],
+      });
+      const planPath = writeFile(dir, `plan-${c.label}.json`, JSON.stringify(plan));
+      const res = runCli(["pack", planPath, "--root", dir]);
+      assert.equal(res.status, 4, `${c.label}: expected exit 4, got ${res.status} (${res.stderr})`);
+      const err = JSON.parse(res.stderr);
+      assert.equal(err.ok, false);
+      assert.equal(err.error, "security_error");
+      assert.match(err.message, new RegExp(`rule: ${c.expectedRule}`), `${c.label}: wrong rule`);
+      assert.equal(res.stderr.includes(c.secret), false, `${c.label}: secret value leaked in stderr`);
+      assert.equal(
+        fs.existsSync(path.join(dir, ".nanovec", "packs", `task-sec-${c.label}`, "PACK.md")),
+        false,
+        `${c.label}: PACK.md must not be written when secret is detected`
+      );
+    }
+
+    // プレースホルダーは誤検知しない
+    const allowedCases = [
+      {
+        label: "ok_ix_placeholder",
+        file: "configs/example.cfg",
+        content: "ike policy site1 peer 198.51.100.1 key char YOUR_IKE_KEY\n",
+      },
+      {
+        label: "ok_ts_placeholder",
+        file: "src/config.ts",
+        content: 'export const DB_PASSWORD: string = "YOUR_PASSWORD";\n',
+      },
+      {
+        label: "ok_md_placeholder",
+        file: "guide.md",
+        content: "# Guide\npassword: YOUR_PASSWORD\nパスワード: example_placeholder\n",
+      },
+    ];
+    for (const c of allowedCases) {
+      writeFile(dir, c.file, c.content);
+      const lineCount = c.content.trimEnd().split("\n").length;
+      const plan = basePlan({
+        task_id: `task-ok-${c.label}`,
+        targets: [
+          { symbol: c.label, file: c.file, lines: `1-${lineCount}`, role: "read", reason: "確認" },
+        ],
+      });
+      const planPath = writeFile(dir, `plan-${c.label}.json`, JSON.stringify(plan));
+      const res = runCli(["pack", planPath, "--root", dir]);
+      assert.equal(res.status, 0, `${c.label}: unexpected failure (${res.stderr})`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
