@@ -47,9 +47,13 @@ By default, **do not invoke `nanovec-planner` or `nanovec-verifier`**
   within ~6,000-8,000 tokens. Do not split 3-6 file changes into multiple
   batches.
 - **7+ files, or exceeding ~8,000 tokens**: Split into **2-4 sequential
-  batches** (1 repository per batch) and pack each batch Just-In-Time after the
-  prior step finishes (`baseline.json` ignores prior uncommitted edits,
-  including earlier `direct` edits).
+  small-to-medium batches of 3-5 files per batch** (1 repository per batch)
+  to suppress Executor token-consumption spikes, and pack each batch
+  Just-In-Time after the prior step finishes (`baseline.json` ignores prior
+  uncommitted edits, including earlier `direct` edits).
+- **Model-switch cache-miss mitigation**: In long conversations, run `/compact`
+  at phase boundaries before switching models mid-thread to mitigate cache
+  misses.
 
 Only stop and ask the user when the spec is ambiguous, dependencies are cyclic,
 or no actionable target can be determined.
@@ -63,7 +67,7 @@ or no actionable target can be determined.
 Write `.nanovec/packs/<task_id>/plan.json` and run:
 
 ```bash
-npx -y nanovec-pack@0.4.10 pack .nanovec/packs/<task_id>/plan.json
+npx -y nanovec-pack@0.4.11 pack .nanovec/packs/<task_id>/plan.json
 ```
 
 This generates `PACK.md`, `manifest.json`, `baseline.json`, and
@@ -90,7 +94,7 @@ If `nanovec-executor` replies `NEED_CONTEXT`, locate the missing symbol's exact
 file and line range via NanoVec, then run:
 
 ```bash
-npx -y nanovec-pack@0.4.10 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+npx -y nanovec-pack@0.4.11 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
 ```
 
 Re-delegate to `nanovec-executor` with the updated PACK (at most 2 expansions
@@ -101,7 +105,7 @@ per batch).
 After `nanovec-executor` finishes, run:
 
 ```bash
-npx -y nanovec-pack@0.4.10 pack-verify <task_id>
+npx -y nanovec-pack@0.4.11 pack-verify <task_id>
 ```
 
 `pack-verify` compares against `baseline.json` so only files changed in this
@@ -113,7 +117,7 @@ batch are checked against `allowed_edit_files` (passing clears
   report completion directly.
 - **If `pack-verify` returns `ok: false` OR tests fail**: Retry
   `nanovec-executor` **at most 1 time** with the exact failure output. If the
-  2nd attempt fails, run `npx -y nanovec-pack@0.4.10 pack-close` if a guard is
+  2nd attempt fails, run `npx -y nanovec-pack@0.4.11 pack-close` if a guard is
   active and finish that batch via parent `direct`.
 
 ## 6. Report to the user

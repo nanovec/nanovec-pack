@@ -5,7 +5,7 @@ Deterministic context pack CLI and Antigravity plugin for **NanoVec Pack mode**.
 A strong planner model locates targets using [NanoVec Code MCP](https://nanovec.dev) and writes a `plan.json`. `nanovec-pack` deterministically extracts exact 1-based line-numbered ranges from local files into `.nanovec/packs/<task_id>/PACK.md` so a lighter executor model (such as Gemini Flash or Gemini Helium) can edit safely without exploring the repository or copying code by hand.
 
 - **Zero dependencies**: Node.js 18+ built-in modules only.
-- **14 programming languages**: Works with `nanovec-mcp@0.9.38` across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
+- **14 programming languages**: Works with `nanovec-mcp@stable` across `Python`, `TypeScript`, `JavaScript`, `Go`, `Rust`, `Rattle (.rt)`, `Java`, `C#`, `C`, `C++`, `PHP`, `Ruby`, `Kotlin`, and `Swift`.
 - **Deterministic**: Same `plan.json` + same file state produces the same `PACK.md` (excluding timestamp).
 - **Asymmetric Lean 1-Hop mode (v0.4.x)**: Flagship parent models (Neon / Carbon) plan directly via NanoVec's sensor contract (`local_blind_spots` / `indexed_files_in_scope`), handle blind-spot or high-risk boundary files via `direct`, and delegate cohesive 3-6 file changes in 1 single `PACK.md` to a physically guarded `nanovec-executor` (Helium / Flash: write + sandbox test tools enabled, MCP & subagent tools disabled), closing with deterministic `pack-verify` (0 LLM verifier turns). Large 7+ file tasks scale to 2-4 sequential batches via `baseline.json`.
 - **Fail-safe**: Blocks path traversal, symlink escapes, secret files (`.env`, keys, credentials), secret-like literals, budget overflows, and out-of-scope edits (`PreToolUse` hook + `pack-guard` / `pack-verify`).
@@ -25,7 +25,7 @@ npx -y nanovec-pack@latest install --workspace
 Reload Antigravity, open **Customizations > Installed**, and enable **NanoVec Pack**. Then run `/nanovec` (full auto) or `/nanovec-plan` (plan + `PACK.md` only).
 
 - **Windows note**: If PowerShell execution policy blocks `npx`, run the command in Command Prompt (`cmd`) or Git Bash.
-- **Avoiding duplicate MCP servers**: The plugin bundles `nanovec-code` (`nanovec-mcp@0.9.38` in auto-root mode). Because Antigravity namespaces MCP servers per plugin, disable the standalone `nanovec` plugin (or avoid duplicating `nanovec-code` in `.mcp.json`) when using **NanoVec Pack**.
+- **Avoiding duplicate MCP servers**: The plugin bundles `nanovec-code` (`nanovec-mcp@stable` in auto-root mode). Because Antigravity namespaces MCP servers per plugin, disable the standalone `nanovec` plugin (or avoid duplicating `nanovec-code` in `.mcp.json`) when using **NanoVec Pack**.
 
 See [plugin/README.md](./plugin/README.md) for plugin internals.
 
@@ -111,6 +111,11 @@ npx -y nanovec-pack@latest pack-close [<task_id>] [--root <dir>]
 - **`tests/misc.rs`**: Group B (Helium direct) was fastest (61s) but omitted the exit-code-2 error integration test. Group D (PACK v0.4.0 / Flash) implemented all 4 integration tests (`no_match`, `override`, `match`, `error`) using `cmd.assert_exit_code(...)` and passed on the first run.
 - **When to use each mode**: For small 1-2 file fixes, `direct` is recommended. For cohesive 3-6 file changes, v0.4.0 Lean 1-Hop (single `PACK.md`) delegates implementation to Flash while `pack-verify` guarantees zero out-of-scope edits. For 7+ files, it automatically scales to a 2-4 batch sequential loop via `baseline.json`.
 
+### Operational Guidance
+
+- **Batch size guideline**: For large multi-file changes, split work into small-to-medium batches of **3–5 files per batch** to suppress Executor token-consumption spikes.
+- **Model-switch cache-miss mitigation**: In long conversations, run `/compact` at phase boundaries before switching models mid-thread to reduce prompt cache misses.
+
 ## Local Development & Tests
 
 ```bash
@@ -126,6 +131,8 @@ See `plan.schema.json`, `PACK_TEMPLATE.md`, `examples/plan.example.json`, and `f
 - 強いモデルが NanoVec で対象を特定して書いた `plan.json` から、ローカル実ファイルの指定行を 1-based 行番号付きで正確に切り出し、`PACK.md` と `manifest.json` を生成するゼロ依存 CLI です。
 - パス脱出・シンボリックリンク脱出・秘密ファイル（`.env`、鍵、認証情報）・秘密らしき本文・予算超過をエラーで安全に停止し、`PreToolUse` フック（`hooks.json`）＋ `pack-guard` / `pack-verify` で許可外ファイルの編集を防ぎます。
 - **v0.4.0 実測ベンチマーク（`BurntSushi/ripgrep`・5ファイル計 12,326 行へ `--exit-zero` 追加）**: Lean 1-Hop（D群）は **~2分31秒（151秒、v0.3.1 比 -71%）**・**1 PACK（推定 3,802 トークン、`omitted: []`）**・**リトライ 0 / `pack-expand` 0 / `BLOCKED` 0**・`pack-verify` **1/1 `ok: true`** でエラー終了コード `2` を含む全テストに初回 1 発合格（親読み込み 891 行、A群比 -31.5%）。1〜2 ファイルの小修正は `direct`、3〜6 ファイルは単一 `PACK.md`、7 ファイル以上は `baseline.json` による 2〜4 バッチ逐次ループを推奨します。
+- **運用ガイド（バッチサイズ）**: 大規模な複数ファイル変更では、Executor のトークン消費急増を抑えるため **1バッチ 3〜5 ファイル** の中小規模バッチに分割してください。
+- **運用ガイド（モデル切替時のキャッシュミス対策）**: 長い会話スレッドでモデルを途中切替する場合は、フェーズ境界で `/compact` を実行することを推奨します。
 - 詳しい仕組みは [Qiita の解説記事](https://qiita.com/NanoVec/items/1e538db737a849515c13) を参照してください。
 
 ## License

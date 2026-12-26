@@ -70,9 +70,10 @@ By default, do **not** call `nanovec-planner` or `nanovec-verifier`
      ~6,000-8,000, and delegate in **1 hop** to `nanovec-executor` (Helium /
      Flash). Do not over-split 3-6 file changes.
    - **7+ files, or exceeding ~8,000 tokens**: Split into **2-4 sequential
-     batches** (1 repository per batch) and generate each `plan.json`
-     Just-In-Time (`baseline.json` prevents false positives from prior edits,
-     including preceding `direct` edits).
+     small-to-medium batches of 3-5 files per batch** (1 repository per
+     batch) to suppress Executor token-consumption spikes, and generate each
+     `plan.json` Just-In-Time (`baseline.json` prevents false positives from
+     prior edits, including preceding `direct` edits).
 3. **Test-context rule**: When a task includes test files, include **1 similar
    existing test example** from the same file and **key test helper signatures
    (20-30 lines)** in the initial `PACK.md` to prevent `NEED_CONTEXT`
@@ -83,7 +84,7 @@ By default, do **not** call `nanovec-planner` or `nanovec-verifier`
    `acceptance`, `tests`, `budget_tokens`, `risk`, `unknowns`) and run:
 
    ```bash
-   npx -y nanovec-pack@0.4.10 pack .nanovec/packs/<task_id>/plan.json
+   npx -y nanovec-pack@0.4.11 pack .nanovec/packs/<task_id>/plan.json
    ```
 
    This writes `PACK.md`, `manifest.json`, `baseline.json`, and
@@ -120,13 +121,13 @@ physically disabled.
 `NEED_CONTEXT` expansions are allowed at most twice per batch:
 
 ```bash
-npx -y nanovec-pack@0.4.10 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
+npx -y nanovec-pack@0.4.11 pack-expand <task_id> --symbol <name> --file <path> --lines <start>-<end> --reason "<reason>"
 ```
 
 After `nanovec-executor` finishes, run:
 
 ```bash
-npx -y nanovec-pack@0.4.10 pack-verify <task_id>
+npx -y nanovec-pack@0.4.11 pack-verify <task_id>
 ```
 
 `pack-verify` checks only files changed since `baseline.json`.
@@ -134,8 +135,11 @@ npx -y nanovec-pack@0.4.10 pack-verify <task_id>
   `nanovec-verifier` and report completion (or continue to the next batch).
 - If `ok: false` OR tests fail: retry `nanovec-executor` **at most 1 time**
   with the exact failure output; if it fails a 2nd time, run
-  `npx -y nanovec-pack@0.4.10 pack-close` if a guard is active and finish that
+  `npx -y nanovec-pack@0.4.11 pack-close` if a guard is active and finish that
   batch via `direct` in the parent flagship session.
+- **Model-switch cache-miss mitigation**: In long conversations, run `/compact`
+  at phase boundaries before switching models mid-thread to mitigate cache
+  misses.
 
 ## Safety
 

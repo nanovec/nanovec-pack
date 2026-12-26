@@ -33,15 +33,19 @@ transcribe code bodies manually.
   tokens)**, generate **1 single `plan.json`** and run:
 
   ```bash
-  npx -y nanovec-pack@0.4.10 pack .nanovec/packs/<task_id>/plan.json
+  npx -y nanovec-pack@0.4.11 pack .nanovec/packs/<task_id>/plan.json
   ```
 
   and return `pack_path` immediately.
 - If the task includes test files, include **1 similar existing test
   example** and **key test helper signatures (20-30 lines)** to avoid
   `NEED_CONTEXT` round-trips.
-- Only split into **2-4 sequential batches** when there are 7+ files or
-  the PACK exceeds ~8,000 tokens. Keep each batch within 1 repository
-  and generate each `plan.json` Just-In-Time after the prior batch
+- Only split into **2-4 sequential small-to-medium batches of 3-5 files per
+  batch** when there are 7+ files or the PACK exceeds ~8,000 tokens (to
+  suppress Executor token-consumption spikes). Keep each batch within 1
+  repository and generate each `plan.json` Just-In-Time after the prior batch
   completes.
 - If `pack` fails, report the error JSON verbatim and stop.
+- **Model-switch cache-miss mitigation**: In long conversations, recommend
+  running `/compact` at phase boundaries before switching models mid-thread to
+  mitigate cache misses.
